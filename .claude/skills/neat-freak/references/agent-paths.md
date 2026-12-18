@@ -6,8 +6,8 @@
 
 | 用途 | 实际路径 |
 |---|---|
-| auto memory（跨会话记忆） | `C:\Users\FY\.claude\projects\e-------\memory\` |
-| 记忆索引 | `C:\Users\FY\.claude\projects\e-------\memory\MEMORY.md` |
+| auto memory（跨会话记忆） | `F:/AI协作/项目记忆/业务全景图/` |
+| 记忆索引 | `F:/AI协作/项目记忆/业务全景图/MEMORY.md` |
 | 全局指令 | `C:\Users\FY\.claude\CLAUDE.md`（如有） |
 | 项目级指令 | `e:\业务全景图\CLAUDE.md`（如有，可层级嵌套到子目录） |
 | 项目级 skills | `e:\业务全景图\.claude\skills\<name>\SKILL.md` |

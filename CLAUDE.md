@@ -7,7 +7,7 @@
 - **内网部署 / 172.16.0.138 / 单实例**
 - **最多 5 人并发 / < 100 用户总量**
 - **不在范围**：OT/CRDT/Redis/Postgres/i18n/SSO/移动端 — 都不要按公网 SaaS 高并发场景给建议
-- 详见 auto memory `project_business_flow_scope.md`（C:\Users\FY\.claude\projects\e-------\memory\）
+- 详见 auto memory `project_business_flow_scope.md`（F:/AI协作/项目记忆/业务全景图/）
 
 ## 协作模式（codex 三件套，每个阶段都要走）
 
@@ -69,15 +69,17 @@ powershell -File scripts/deploy.ps1        # 主 PowerShell 跑（不能在 hook
 | 位置 | 受众 | 职责 |
 |---|---|---|
 | [README.md](README.md) | 团队新人 | 5 分钟速览（是什么 / 怎么跑 / 怎么部署） |
+| [_00待办清单/业务全景图待办清单.html](_00待办清单/业务全景图待办清单.html) | 用户 | **待办视图**（2026-12-18 用户定，手工维护，样式沿用数仓待办清单）：左侧按主题导航，右侧「进行中 / 待办 / 已完成」+ 有方案的主题放「工期与阶段」表与当前阶段的「下次开场」。**长任务每段收尾、阶段推进、待办新增或完成时同步改它**，改页头「更新于」；维护细则见页内注释 |
 | **CLAUDE.md（本文件）** | Claude / Codex | 项目约定 + 红线 + 命令速查 |
 | [docs/规划/多人协作-方案.md](docs/规划/多人协作-方案.md) | 阶段决策 | 多人协作主方案（阶段 0-6 实施计划） |
 | [docs/规划/游客草稿能力/方案.md](docs/规划/游客草稿能力/方案.md) | 阶段决策 | 游客草稿能力方案 v0.1（已立项 / 待排期，嵌套式归档首例） |
+| [docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md](docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md) | 阶段决策 | 泳道（`lane` 节点类型）+ 系统现状标注（`systemStatus` 字段）方案 v0.4（2026-12-18 立项 / codex 四轮审 high 6→3→1→0，04 四审「允许开工」/ 01～04 审查意见用户已拍板「全按」/ **⏸ 等点名开工**，从 S0 起 / 顺利路径 3.9 天 + 机动 0.5–1 天）。含前置修复 S0：**文本框格式三字段不落库 + 刷新后渲染成普通框两个既有缺陷**（2026-12-18 本地实证） |
 | [docs/规划/技术债务登记.md](docs/规划/技术债务登记.md) | 债务台账 | 主动归档 / 已偿还 / 未结项 |
 | [docs/规划/codex审查记录/阶段X/PXX/](docs/规划/codex审查记录/) | 历史归档 | 每阶段 codex 审查链 + 99-收尾（2026-05-13 起新功能改用嵌套式归档，详见该目录 README） |
 | [.claude/skills/deploy/SKILL.md](.claude/skills/deploy/SKILL.md) | Claude | /deploy 流程定义 |
 | [.claude/skills/neat-freak/SKILL.md](.claude/skills/neat-freak/SKILL.md) | Claude | /neat 文档同步 + 阶段发版 |
 | [.claude/skills/codex-cli-bridge/SKILL.md](C:\Users\FY\.claude\skills\codex-cli-bridge\SKILL.md) | Claude | codex 调用桥（user 级） |
-| auto memory MEMORY.md | Claude | 跨会话记忆（C:\Users\FY\.claude\projects\e-------\memory\） |
+| auto memory MEMORY.md | Claude | 跨会话记忆（F:/AI协作/项目记忆/业务全景图/） |
 | [内部凭据.md](内部凭据.md) | 本机持久化 | gitignore 不入仓库 |
 
 ## 当前阶段
