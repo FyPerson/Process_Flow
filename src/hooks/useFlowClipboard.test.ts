@@ -221,4 +221,29 @@ describe('remapClipboardNodes', () => {
       '剪贴板第二个同名节点必须避开 X_1，得 X_2',
     );
   });
+
+  it('11. S0：文本框（运行时 type=text）粘贴副本保持 type=text 与三字段（含 textColor 空串），n_ 前缀', () => {
+    const src = makeNode({
+      id: 'old_text',
+      type: 'text' as unknown as 'custom',
+      position: { x: 10, y: 20 },
+      data: {
+        id: 'old_text', name: '标题', type: 'text', expandable: false,
+        textFontFamily: 'kaiti', textFontSize: 32, textColor: '',
+        creator_id: 7, creator_username: 'alice',
+      } as FlowNodeData,
+    });
+    const [n] = remapClipboardNodes([src]);
+    assert.match(n.id, NODE_RE, '文本框走 n_ 前缀（非 group）');
+    assert.equal(n.type, 'text', '运行时 type 必须保持 text');
+    const d = n.data as unknown as Record<string, unknown>;
+    assert.equal(d.type, 'text');
+    assert.equal(d.textFontFamily, 'kaiti');
+    assert.equal(d.textFontSize, 32);
+    assert.equal('textColor' in d, true);
+    assert.equal(d.textColor, '');
+    // 元信息被重置，本地新增
+    assert.equal(d.creator_id, undefined);
+    assert.equal(d.__localNew, true);
+  });
 });

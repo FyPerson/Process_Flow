@@ -22,7 +22,7 @@
 // 客户端会主动改的字段进入 diff（与 NODE_DIFF_FIELDS 常量保持完全一致 —— 任何不一致都是 bug）：
 // - name / type / position / size / expandable / detailConfig / style / subType /
 //   backgroundColor / parentId / hidden / label / color / relatedNodeIds /
-//   collapsed / expandedSize / description（共 17 项）
+//   collapsed / expandedSize / description / textFontFamily / textFontSize / textColor（共 20 项）
 //
 // is_deprecated 是单向状态变化，单独走 nodes.deprecated 分类，不在白名单内。
 // extent / data 不属于 storage 顶层字段（schema NodeSchema 没声明），不应入白名单。
@@ -329,6 +329,11 @@ export type StorageNodeContentFields = {
   collapsed?: boolean;
   expandedSize?: { width: number | string; height: number | string };
   description?: string;
+  // 文本框格式三字段（S0，修缺陷 #1）：必须进白名单，否则并发合并静默丢失，
+  // 且非作者修改/清除不触发 nodes.modified → 绕过 forbidden_modify_others_node 检查
+  textFontFamily?: 'heiti' | 'yahei' | 'kaiti' | 'songti' | 'fangsong';
+  textFontSize?: number;
+  textColor?: string;
 };
 
 // storage 层 node（按 server/schemas/canvas.ts NodeSchema 实际持久化字段显式声明）
@@ -443,6 +448,9 @@ export const NODE_DIFF_FIELDS = [
   'collapsed',
   'expandedSize',
   'description',    // H1 必修：节点描述 storage
+  'textFontFamily', // S0：文本框字体（修缺陷 #1，方案 §4.5 第 6 项）
+  'textFontSize',   // S0：文本框字号
+  'textColor',      // S0：文本框颜色（"" 为合法值；清除 = 键缺失 → diff 记 after:undefined）
   // 注：data 不入白名单 —— schema NodeSchema 顶层无 data 字段（React Flow 客户端的 data
   //     在 BFV processedNodes 派生时构造，存储路径 storage 里所有节点字段都在顶层）
 ] as const;

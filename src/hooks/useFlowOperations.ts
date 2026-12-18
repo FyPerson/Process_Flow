@@ -13,6 +13,7 @@ import {
 import { getUniqueName } from '../utils/uniqueName';
 import { newNodeId, newGroupId } from '../utils/ids';
 import { canEditNodeData } from '../auth/canEditNode';
+import { planAddToGroup, pickNodesForNewGroup } from './groupMembership';
 import type { UserPublic } from '../auth/api';
 
 interface UseFlowOperationsProps {
@@ -350,7 +351,7 @@ export function useFlowOperations({
     const onCreateGroup = useCallback(() => {
         // 获取当前最新节点状态，而非依赖闭包
         const currentNodes = getNodes();
-        const selectedNodes = currentNodes.filter((n) => n.selected && n.type !== 'group' && !n.parentId);
+        const selectedNodes = pickNodesForNewGroup(currentNodes);
 
         if (selectedNodes.length < 1) {
             alert('请先选择至少 1 个节点来创建分组');
@@ -512,44 +513,12 @@ export function useFlowOperations({
     // 添加节点到分组
     const onAddToGroup = useCallback(
         (nodeIds: string[], groupId: string) => {
-            const groupNode = nodes.find((n) => n.id === groupId);
-            if (!groupNode) return;
-
-            // P3D-2 step 3 codex 六审 high1 + 七审 H1：三方权限 gate
-            // 改子节点的 parentId/position → 子节点必须可编辑
-            // 改 group 的成员关系 → 新父分组也必须可编辑（否则普通用户能往别人分组塞节点）
-            // 七审 H1：旧父分组也必须可编辑（否则等于绕过 onRemoveFromGroup 的"父分组也必须可编辑"语义）
-            if (!canEditNodeData(groupNode.data, user, canvasWritable)) return;
-            const targetNodes = nodes.filter((n) => nodeIds.includes(n.id) && n.type === 'custom');
-            const hasUneditable = targetNodes.some(
-                (n) => !canEditNodeData(n.data, user, canvasWritable),
-            );
-            if (hasUneditable) return;
-            // 七审 H1：旧父分组三方权限
-            const oldParentIds = new Set(
-                targetNodes.map((n) => n.parentId).filter((p): p is string => !!p && p !== groupId),
-            );
-            for (const oldParentId of oldParentIds) {
-                const oldParent = nodes.find((n) => n.id === oldParentId);
-                // 旧父在 nodes 中找不到 → fail-closed（不应发生，但兜底）
-                if (!oldParent) return;
-                if (!canEditNodeData(oldParent.data, user, canvasWritable)) return;
-            }
-
-            const updatedNodes = nodes.map((node) => {
-                if (nodeIds.includes(node.id) && node.type === 'custom') {
-                    return {
-                        ...node,
-                        parentId: groupId,
-                        extent: undefined, // 不设置 extent，由动态计算接管
-                        position: {
-                            x: node.position.x - groupNode.position.x,
-                            y: node.position.y - groupNode.position.y,
-                        },
-                    };
-                }
-                return node;
-            });
+            // S0：三方权限 gate + 更新抽到 groupMembership.planAddToGroup（纯函数，可单测）。
+            // 目标集合放宽为 custom + text（方案 §4.4 / R8），权限检查与实际更新用同一目标集合。
+            // 原 P3D-2 step 3 codex 六审 high1 + 七审 H1 的三方权限语义不变：
+            // 目标分组 + 每个目标节点 + 每个旧父分组都必须可编辑，任一不满足整体拒绝。
+            const updatedNodes = planAddToGroup(nodes, nodeIds, groupId, user, canvasWritable);
+            if (!updatedNodes) return;
 
             setNodes(updatedNodes);
             saveHistory(updatedNodes, edges);

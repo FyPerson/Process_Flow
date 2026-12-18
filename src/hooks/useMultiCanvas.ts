@@ -25,35 +25,14 @@ import {
 import { planMergedSave } from './mergeSavePlan';
 import { planSaveError } from './saveErrorDispatcher';
 import { newNodeId, newGroupId, newEdgeId } from '../utils/ids';
+import {
+  autoSaveFilter,
+  safeDeepCopy,
+  convertNodesToStorage,
+} from './convertNodesToStorage';
 
-// 存储节点格式（用于保存）
-interface StorageNode {
-  id: string;
-  name: string;
-  type: string;
-  position: { x: number; y: number };
-  size: { width: number; height: number };
-  expandable: boolean;
-  style?: React.CSSProperties;
-  parentId?: string;
-  hidden?: boolean;
-  // 分组节点专用
-  label?: string;
-  color?: string;
-  collapsed?: boolean;
-  expandedSize?: { width: number | string; height: number | string };
-  relatedNodeIds?: string[];
-  // 普通节点
-  description?: string;
-  detailConfig?: unknown;
-  subType?: 'start' | 'end';
-  backgroundColor?: string;
-  // P3C/P3D-1 元信息（服务端 stripServerAttributionForSaveInput 会清掉伪造值，
-  // 客户端原样回传是为了让本地 dirty 判断稳定 + 切 sheet 不丢 creator）
-  creator_id?: number;
-  creator_username?: string;
-  is_deprecated?: boolean;
-}
+// 存储节点格式 / autoSaveFilter / safeDeepCopy / convertNodesToStorage 已抽到 ./convertNodesToStorage.ts
+// （S0：为了能脱离 React 单测保存→加载往返；逻辑原样，仅新增文本框三字段透传 + text 分支）
 
 export interface UseMultiCanvasOptions {
   // 已选中的画布 id；null 表示尚未挂接服务端画布（兼容老 localStorage 数据）
@@ -215,16 +194,6 @@ export interface UseMultiCanvasReturn {
   clearConflictAndResumeAutosave: () => void;
 }
 
-// 过滤保存时不需要的字段
-// readOnly 是 caller 注入到 node.data / edge.data 的运行时 UI 标记，不能被 storage 保存
-// （否则 readOnly: true 会进数据库，下一个登录用户加载时这条边/节点会被错认为只读）
-const autoSaveFilter = (key: string) => {
-  return !key.startsWith('__')
-    && key !== 'measured'
-    && key !== 'internals'
-    && key !== 'readOnly';
-};
-
 /** storage 层 deep equality —— 等价于 JSON.stringify 比较 + key-order 不敏感。
  * 关键：value === undefined 的 key 视同不存在（JSON 序列化时本来就被丢掉），
  * 否则 convertNodesToStorage 产生的 { description: undefined } 会和服务端反序列化后的
@@ -293,103 +262,6 @@ function deepEqualStorageNodes(a: unknown, b: unknown): boolean {
     }
   }
   return true;
-}
-
-// 安全深拷贝
-function safeDeepCopy<T>(obj: T, filter?: (key: string) => boolean): T {
-  if (obj === null || typeof obj !== 'object') {
-    return obj;
-  }
-
-  if (Array.isArray(obj)) {
-    return obj.map((item) => safeDeepCopy(item, filter)) as unknown as T;
-  }
-
-  const result: Record<string, unknown> = {};
-  for (const key in obj) {
-    if (Object.prototype.hasOwnProperty.call(obj, key)) {
-      if (!filter || filter(key)) {
-        result[key] = safeDeepCopy((obj as Record<string, unknown>)[key], filter);
-      }
-    }
-  }
-  return result as T;
-}
-
-// 将 React Flow 节点转换为存储格式
-function convertNodesToStorage(nodes: Node<FlowNodeData>[]): StorageNode[] {
-  return nodes.map((node) => {
-    if (node.type === 'group') {
-      const groupData = node.data as unknown as Record<string, unknown>;
-      const actualWidth =
-        node.measured?.width ||
-        (node as unknown as Record<string, unknown>).width ||
-        (typeof node.style?.width === 'number' ? node.style.width : 200);
-      const actualHeight =
-        node.measured?.height ||
-        (node as unknown as Record<string, unknown>).height ||
-        (typeof node.style?.height === 'number' ? node.style.height : 150);
-
-      return {
-        id: node.id,
-        name: (groupData.label as string) || '分组',
-        type: 'group' as const,
-        position: node.position,
-        size: {
-          width: actualWidth as number,
-          height: actualHeight as number,
-        },
-        style: safeDeepCopy(node.style, autoSaveFilter),
-        expandable: false,
-        hidden: node.hidden,
-        label: groupData.label as string,
-        color: groupData.color as string,
-        collapsed: groupData.collapsed as boolean,
-        expandedSize: groupData.expandedSize as { width: number; height: number },
-        relatedNodeIds: (groupData.relatedNodeIds as string[]) || [],
-        // P3C：is_deprecated 必须传回服务端，让 deltaB 能识别 false→true。
-        is_deprecated: groupData.is_deprecated as boolean | undefined,
-        // P3D-1 codex 必修 3：creator_id/creator_username 必须反向透传 ——
-        // 否则切 sheet 后内部 setNodes 触发 onDataChange→ project 同步丢失这两字段，
-        // 下次 React Flow 节点重新构造时拿不到 creator，canEditNodeData() 失去依据。
-        // deprecated_by/at/username 是派生显示字段，不需回传（getCanvasFull 从 meta 重新 hydrate）。
-        creator_id: groupData.creator_id as number | undefined,
-        creator_username: groupData.creator_username as string | undefined,
-      };
-    }
-
-    // 普通节点
-    return {
-      id: node.id,
-      name: node.data.name,
-      description: node.data.description as string,
-      type: node.data.type,
-      position: node.position,
-      size: {
-        width:
-          typeof node.style?.width === 'number'
-            ? node.style.width
-            : node.measured?.width || 150,
-        height:
-          typeof node.style?.height === 'number'
-            ? node.style.height
-            : node.measured?.height || 40,
-      },
-      style: safeDeepCopy(node.style, autoSaveFilter),
-      expandable: node.data.expandable,
-      hidden: node.hidden,
-      detailConfig: safeDeepCopy(node.data.detailConfig, autoSaveFilter),
-      subType: node.data.subType,
-      backgroundColor: node.data.backgroundColor,
-      parentId: node.parentId,
-      relatedNodeIds: node.data.relatedNodeIds,
-      // P3C：is_deprecated 必须回传服务端（参见上方分组节点说明）
-      is_deprecated: node.data.is_deprecated as boolean | undefined,
-      // P3D-1 codex 必修 3：creator_id/creator_username 反向透传（同分组节点说明）
-      creator_id: node.data.creator_id as number | undefined,
-      creator_username: node.data.creator_username as string | undefined,
-    };
-  });
 }
 
 // 将 React Flow 边转换为存储格式
