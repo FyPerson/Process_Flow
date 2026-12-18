@@ -81,6 +81,12 @@ const TEXT_IN_GROUP: LoadedStorageNode = {
   parentId: 'g_group1',
   creator_id: 2,
   creator_username: 'alice',
+  // text 分支继承自普通分支的字段（S0 修复批 L2）：让完整 deepEqual 覆盖它们
+  description: '文本框的描述',
+  detailConfig: { description: '详情', databaseTables: [] },
+  subType: 'start',
+  backgroundColor: '#fef9c3',
+  relatedNodeIds: ['n_normal1', 'n_plain'],
   textFontFamily: 'kaiti',
   textFontSize: 32,
   textColor: '#dc2626',
@@ -243,6 +249,18 @@ describe('S0 加载映射：运行时类型分派（缺陷 #2）', () => {
     const [flow] = load([TEXT_IN_GROUP], BOB);
     assert.equal((flow.data as unknown as Record<string, unknown>).__canEdit, false);
     assert.equal(flow.draggable, false);
+  });
+
+  it('只读画布（readOnly:true / canvasWritable:false）：text 的 data.readOnly=true、__canEdit=false、draggable=false', () => {
+    const flow = storageNodeToFlowNode(TEXT_IN_GROUP, { user: ALICE, canvasWritable: false, readOnly: true });
+    const d = flow.data as unknown as Record<string, unknown>;
+    assert.equal(d.readOnly, true);
+    assert.equal(d.__canEdit, false);
+    assert.equal(flow.draggable, false);
+    // 游客（user=null）同样
+    const guest = storageNodeToFlowNode(TEXT_IN_GROUP, { user: null, canvasWritable: false, readOnly: true });
+    assert.equal((guest.data as unknown as Record<string, unknown>).__canEdit, false);
+    assert.equal(guest.draggable, false);
   });
 
   it('管理员加载：__canEdit=true', () => {

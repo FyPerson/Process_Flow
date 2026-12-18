@@ -1,7 +1,15 @@
 import { memo, useMemo, CSSProperties } from 'react';
-import { NodeProps, NodeResizer } from '@xyflow/react';
+import {
+  Handle,
+  NodeProps,
+  NodeResizer,
+  Position,
+  useReactFlow,
+  useUpdateNodeInternals,
+} from '@xyflow/react';
 
 import { FlowNodeData, TextFontKey } from '../../types/flow';
+import { applyTextResize } from './applyTextResize';
 
 interface TextNodeProps extends NodeProps {
   style?: CSSProperties;
@@ -21,14 +29,50 @@ const DEFAULT_FONT: TextFontKey = 'heiti';
 const DEFAULT_FONT_SIZE = 24;
 const DEFAULT_COLOR = '#000000';
 
-export const TextNode = memo(({ data, selected, style }: TextNodeProps) => {
+// 兼容用隐藏 Handle（S0 修复批 #3）：
+// S0 之前刷新后的文本框按 CustomNode 渲染，带 4 边 8 个 Handle，用户可能已连过线。
+// S0 后文本框运行时 type 为 'text'，若没有这组 Handle，React Flow 找不到端点就不渲染这些边
+// （看不见、删不掉）。这里用与 CustomNode 普通节点布局同一组 handle id 让旧边能定位，
+// 全部 isConnectable={false} + 视觉隐藏，不新增连线能力。
+// 不能用 display:none —— React Flow 靠 getBoundingClientRect 测量 handle 位置，display:none 会量成 0。
+const HIDDEN_HANDLE_STYLE: CSSProperties = {
+  opacity: 0,
+  pointerEvents: 'none',
+  width: 1,
+  height: 1,
+  minWidth: 0,
+  minHeight: 0,
+  border: 'none',
+  background: 'transparent',
+};
+
+// 与 CustomNode/index.tsx 的 8 个 handle id 一一对应（上/左/右/下，各一个 source、一个 target）
+const COMPAT_HANDLES: { id: string; type: 'source' | 'target'; position: Position }[] = [
+  { id: 'top-source', type: 'source', position: Position.Top },
+  { id: 'top-target', type: 'target', position: Position.Top },
+  { id: 'left', type: 'source', position: Position.Left },
+  { id: 'left-target', type: 'target', position: Position.Left },
+  { id: 'right', type: 'source', position: Position.Right },
+  { id: 'right-target', type: 'target', position: Position.Right },
+  { id: 'bottom', type: 'source', position: Position.Bottom },
+  { id: 'bottom-target', type: 'target', position: Position.Bottom },
+];
+
+export const TextNode = memo(({ id, data, selected, style }: TextNodeProps) => {
   const nodeData = data as unknown as FlowNodeData;
+  const { setNodes } = useReactFlow();
+  const updateNodeInternals = useUpdateNodeInternals();
 
   const fontFamily = FONT_FAMILY_MAP[nodeData.textFontFamily ?? DEFAULT_FONT];
   const fontSize = nodeData.textFontSize ?? DEFAULT_FONT_SIZE;
   const color = nodeData.textColor ?? DEFAULT_COLOR;
 
   const text = nodeData.name || '请输入说明文字';
+
+  // 与 CustomNode 同口径：画布只读（readOnly）或节点不可编辑（__canEdit === false）都不可改尺寸
+  // __canEdit 为 undefined（未派生）默认放行
+  const readOnly = (nodeData as { readOnly?: boolean }).readOnly === true;
+  const canEdit = !readOnly && (nodeData as { __canEdit?: boolean }).__canEdit !== false;
 
   const wrapperStyle = useMemo<CSSProperties>(
     () => ({
@@ -43,12 +87,13 @@ export const TextNode = memo(({ data, selected, style }: TextNodeProps) => {
       // 选中时显示虚线轮廓，便于区分纯展示节点已被选中
       outline: selected ? '1px dashed #6366f1' : 'none',
       outlineOffset: 2,
-      cursor: 'move',
+      // 不可编辑时不要暗示可拖动
+      cursor: canEdit ? 'move' : 'default',
       userSelect: 'none',
       whiteSpace: 'pre-wrap',
       wordBreak: 'break-word',
     }),
-    [selected]
+    [selected, canEdit]
   );
 
   const textStyle = useMemo<CSSProperties>(
@@ -62,16 +107,35 @@ export const TextNode = memo(({ data, selected, style }: TextNodeProps) => {
     [fontFamily, fontSize, color]
   );
 
+  // 写回 style.width/height（保存链路读 style，见 applyTextResize.ts 注释）
+  const handleResize = (width: number, height: number) => {
+    setNodes((nodes) => applyTextResize(nodes, id, width, height, canEdit));
+    // 通知 React Flow 更新节点内部状态（含兼容 Handle 位置），让连到文本框的边跟随
+    updateNodeInternals(id);
+  };
+
   return (
     <>
-      {/* 仅选中时显示拖拽 resize 控制点；最小尺寸防误操作收成 0 */}
+      {/* 仅选中、画布可写、且当前用户可编辑此节点时显示 resize 控制点；最小尺寸防误操作收成 0 */}
       <NodeResizer
-        isVisible={selected}
+        isVisible={selected && canEdit}
         minWidth={60}
         minHeight={24}
         lineStyle={{ borderColor: '#6366f1' }}
         handleStyle={{ background: '#6366f1', width: 8, height: 8 }}
+        onResize={(_, params) => handleResize(params.width, params.height)}
+        onResizeEnd={(_, params) => handleResize(params.width, params.height)}
       />
+      {COMPAT_HANDLES.map((h) => (
+        <Handle
+          key={h.id}
+          id={h.id}
+          type={h.type}
+          position={h.position}
+          isConnectable={false}
+          style={HIDDEN_HANDLE_STYLE}
+        />
+      ))}
       <div style={wrapperStyle} className="text-node-wrapper">
         <span style={textStyle}>{text}</span>
       </div>

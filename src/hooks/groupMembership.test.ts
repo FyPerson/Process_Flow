@@ -1,10 +1,13 @@
 // S0（方案 v0.4 §6「文本框入组」回归 / §4.4 加入分组放宽 / R8）
 //
 // 缺陷 #2 修好后，加载出来的文本框运行时 type 为 'text'；「加入分组」原先只认 'custom'，
-// 会把文本框挡在外面。放宽到 custom + text 后，三项回归：
-//  1. 新建文本框加入已有分组成功
-//  2. 文本框参与新建分组成功
+// 放宽到 custom + text，与新建分组入口一致。三项回归（方案 §6 口径）：
+//  1. 文本框加入已有分组（planAddToGroup）成功
+//  2. 文本框参与新建分组成功（今天用户真正能用的入组入口）
 //  3. 文本框从 A 组移到 B 组且旧父分组无编辑权时被拒（权限检查与实际更新使用同一目标集合）
+//
+// 如实说明：onAddToGroup 当前没有界面调用方（FlowCanvas 未取用），1、3 保护的是这条
+// 预留路径（S4 起会用）的纯函数行为，并非用户今天可触发的界面操作。
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,7 +62,7 @@ describe('isGroupableNode', () => {
   });
 });
 
-describe('S0 回归 1：新建文本框加入已有分组成功', () => {
+describe('S0 回归 1：文本框加入已有分组成功（planAddToGroup，预留路径）', () => {
   it('Bob 新建（__localNew）的文本框加入 Bob 自己的分组 → parentId 指向分组 + 相对坐标', () => {
     const gB = group('g_b', BOB.id, { x: 100, y: 100 });
     const t = textNode('t_new', { data: { __localNew: true } as Partial<FlowNodeData> });
