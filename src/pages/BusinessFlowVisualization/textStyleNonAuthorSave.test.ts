@@ -82,6 +82,7 @@ function legacyProject(): MultiCanvasProjectInput {
           {
             id: 'n_1',
             name: '普通节点',
+            systemStatus: 'present',
             type: 'process',
             position: { x: 500, y: 20 },
             size: { width: 120, height: 60 },
@@ -192,6 +193,7 @@ describe('S0 非作者打开后自动保存（历史带三字段的普通节点 
     const byId = new Map(nodes.map((n) => [n.id as string, n]));
     assert.equal(byId.get('g_1')!.textColor, '');
     assert.equal(byId.get('g_1')!.textFontFamily, 'fangsong');
+    assert.equal(byId.get('n_1')!.systemStatus, 'present');
     assert.equal(byId.get('n_1')!.textColor, '');
     assert.equal(byId.get('n_1')!.textFontSize, 18);
     assert.equal(byId.get('n_t1')!.textColor, '#dc2626');

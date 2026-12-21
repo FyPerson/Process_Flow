@@ -12,6 +12,7 @@
 // 客户端伪造无效（详见 services/canvases.ts）
 
 import { z } from 'zod';
+import { checkNodeTypeRules, SYSTEM_STATUSES } from './checkNodeTypeRules.ts';
 
 // ID 字符集：仅字母/数字/下划线/短横线，1-64 字符（防 SQL 注入面 + URL 安全）
 export const ShortIdSchema = z
@@ -103,6 +104,7 @@ const NodeSchema = z
     style: StyleSchema,
     subType: z.enum(['start', 'end']).optional(),
     backgroundColor: z.string().max(32).optional(),
+    systemStatus: z.enum(SYSTEM_STATUSES).optional(),
     parentId: ShortIdSchema.optional(),
     // 显隐：前端把节点 hidden 状态保存进 storage（subflow 过滤等场景）
     hidden: z.boolean().optional(),
@@ -322,6 +324,14 @@ export const MultiCanvasProjectSchema = z
           });
         }
       }
+    }
+
+    for (const violation of checkNodeTypeRules(project)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: violation.message,
+        path: ['sheets', violation.sheetId, 'nodes', violation.targetId],
+      });
     }
 
     // 4. activeSheetId 必须存在于 sheets 中

@@ -1,6 +1,8 @@
 // 节点类型枚举
 export type NodeType = 'terminator' | 'process' | 'decision' | 'data' | 'subprocess' | 'group' | 'text';
 
+export type SystemStatus = 'present' | 'absent' | 'trace';
+
 // 文本框节点字体 key（5 种系统字体）
 export type TextFontKey = 'heiti' | 'yahei' | 'kaiti' | 'songti' | 'fangsong';
 
@@ -54,6 +56,7 @@ export interface FlowNodeData {
   subType?: 'start' | 'end'; // 开始/结束节点子类型
   expandable: boolean;
   detailConfig?: NodeDetailConfig;
+  systemStatus?: SystemStatus;
   backgroundColor?: string; // 节点背景色（对于判断节点，只用于SVG填充）
   relatedNodeIds?: string[]; // 关联的其他节点 ID (手动维护，用于高亮显示)
   // P3D-1 节点元信息（GET 时 hydrate 自 nodes_meta + users JOIN）
@@ -140,6 +143,7 @@ export interface FlowDefinition {
     detailConfig?: NodeDetailConfig;
     style?: React.CSSProperties;
     subType?: 'start' | 'end'; // 起止节点子类型
+    systemStatus?: SystemStatus;
     backgroundColor?: string; // 节点背景色
     parentId?: string; // 父节点 ID（用于分组）
     // 分组节点专用字段

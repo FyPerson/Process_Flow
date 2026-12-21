@@ -1,3 +1,5 @@
+import type { SystemStatus } from '../../schemas/checkNodeTypeRules.ts';
+
 // 阶段 5 合并算法 — 类型定义
 //
 // 对应方案文档：[多人协作-方案.md §5.3 / §5.4 / §5.5 / §5.6](../../../docs/规划/多人协作-方案.md)
@@ -22,7 +24,7 @@
 // 客户端会主动改的字段进入 diff（与 NODE_DIFF_FIELDS 常量保持完全一致 —— 任何不一致都是 bug）：
 // - name / type / position / size / expandable / detailConfig / style / subType /
 //   backgroundColor / parentId / hidden / label / color / relatedNodeIds /
-//   collapsed / expandedSize / description / textFontFamily / textFontSize / textColor（共 20 项）
+//   collapsed / expandedSize / description / textFontFamily / textFontSize / textColor / systemStatus（共 21 项）
 //
 // is_deprecated 是单向状态变化，单独走 nodes.deprecated 分类，不在白名单内。
 // extent / data 不属于 storage 顶层字段（schema NodeSchema 没声明），不应入白名单。
@@ -149,7 +151,7 @@ export interface DetectContext {
 
 // ============================================================
 // 冲突类型（§5.4 N1-N10 + §5.5 E1-E7 + sheet 级 + project 级）
-// 共 16 项（codex Day 1 三审 M2 修正：之前 brief 误标 17）
+// 原有 16 项，S1 增加合并结果不满足节点类型约束的冲突。
 // ============================================================
 //
 // N1-N10 / E1-E7 → ConflictType / auto-merge / warning 映射表（codex Day 1 三审给）：
@@ -172,6 +174,7 @@ export interface DetectContext {
 //   外加：admin 物删 + B 标废弃 → node_removed_deprecated（数据完整性）
 //   外加：incoming 节点 ID 与 nodes_meta 撞车 → node_id_collision
 //   外加：modified/deprecated 节点 nodes_meta 缺失 → node_meta_missing
+//   外加：两个合法版本合并后违反节点类型规则 → node_type_rule_violation
 //
 // 边 E 类（§5.5，7 种）：
 //   E1 加不同边           → auto-merge
@@ -192,16 +195,17 @@ export interface DetectContext {
 //   双方改 project meta     → project_meta_conflict
 //   incoming.activeSheetId 指向被对方删除的 sheet → active_sheet_missing
 //
-// 共 16 项 ConflictType（节点 6 + 边 5 + sheet/project 5）。E7 走 MergeWarning 不计入。
+// 共 17 项 ConflictType（节点 7 + 边 5 + sheet/project 5）。E7 走 MergeWarning 不计入。
 
 export type ConflictType =
-  // 节点级（6 项）
+  // 节点级（7 项）
   | 'node_modified_both'              // 两人改同一 node 同字段（顶层 diff 字段）
   | 'node_deprecated_modified'        // N6: A 标废弃 + B 改字段
   | 'node_removed_modified'           // N7: admin 物删 + B 改字段
   | 'node_removed_deprecated'         // A 物删 + B 标废弃（数据完整性）
   | 'node_id_collision'               // ID 撞车（add 节点 ID 已存在 nodes_meta）
   | 'node_meta_missing'               // modified/deprecated 节点找不到 nodes_meta
+  | 'node_type_rule_violation'        // 仅合并后出现的节点类型冲突
   // 边级（5 项）
   | 'edge_id_collision'               // 同一 edge ID 但 semanticKey 不同（两人 add 撞 ID）
   // edge_semantic_conflict：3 个子场景（codex 四审 M4 扩展 + B-2 H1 修法登记 modified 子场景）
@@ -321,6 +325,7 @@ export type StorageNodeContentFields = {
   style?: Record<string, unknown>;
   subType?: 'start' | 'end';
   backgroundColor?: string;
+  systemStatus?: SystemStatus;
   parentId?: string;
   hidden?: boolean;
   label?: string;
@@ -440,6 +445,7 @@ export const NODE_DIFF_FIELDS = [
   'style',
   'subType',
   'backgroundColor',
+  'systemStatus',
   'parentId',
   'hidden',         // H1 必修：subflow 过滤 storage
   'label',          // 分组节点

@@ -28,6 +28,8 @@ import { canvasesRouter } from './canvases.ts';
 import { hashPassword } from '../utils/password.ts';
 import type { UserPublic } from '../types/user.ts';
 import type { MultiCanvasProjectInput } from '../schemas/canvas.ts';
+import { checkNodeTypeRules } from '../schemas/checkNodeTypeRules.ts';
+import type { Conflict } from '../services/merge/types.ts';
 
 const __filename = url.fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -84,8 +86,12 @@ function jsonHeader(user: UserPublic): Record<string, string> {
   };
 }
 
+type SheetNode = MultiCanvasProjectInput['sheets'][number]['nodes'][number];
+
 /** 与 canvases.merge.test.ts seedBaseCanvas 同款：1 sheet / 2 节点 / Alice 创建 */
-function seedBaseCanvas(): { canvasId: number; baseData: MultiCanvasProjectInput } {
+function seedBaseCanvas(
+  firstNode: Partial<Pick<SheetNode, 'type' | 'systemStatus'>> = {},
+): { canvasId: number; baseData: MultiCanvasProjectInput } {
   const now = Date.now();
   const baseData: MultiCanvasProjectInput = {
     version: 2,
@@ -104,6 +110,7 @@ function seedBaseCanvas(): { canvasId: number; baseData: MultiCanvasProjectInput
             position: { x: 0, y: 0 },
             size: { width: 100, height: 50 },
             expandable: false,
+            ...firstNode,
           },
           {
             id: 'n2',
@@ -143,6 +150,115 @@ function seedBaseCanvas(): { canvasId: number; baseData: MultiCanvasProjectInput
 
   return { canvasId, baseData };
 }
+
+function storedCanvas(id: number) {
+  return db.prepare('SELECT version, data FROM canvases WHERE id=?').get(id) as {
+    version: number; data: string;
+  };
+}
+
+// 从同一份 v1 分别产生两人的草稿，既走真实请求校验，也走版本冲突与合并路径。
+async function putDraft(
+  fixture: ReturnType<typeof seedBaseCanvas>,
+  user: UserPublic,
+  changes: Partial<SheetNode>,
+  expectedStatus: number,
+) {
+  const data = structuredClone(fixture.baseData);
+  Object.assign(data.sheets[0].nodes[0], changes);
+  const res = await fetch(`${baseUrl}/api/canvases/${fixture.canvasId}`, {
+    method: 'PUT', headers: jsonHeader(user), body: JSON.stringify({ baseVersion: 1, data }),
+  });
+  const body = await res.json() as {
+    error?: string; conflicts?: Conflict[]; merged?: boolean; mergedData?: MultiCanvasProjectInput;
+  };
+  assert.equal(res.status, expectedStatus, JSON.stringify(body));
+  return body;
+}
+
+describe('PUT 系统现状与并发合并（S1）', () => {
+  const change = { systemStatus: 'absent' } as const;
+  const clear = { systemStatus: undefined };
+  const rename = { name: '改名' };
+  const convert = { type: 'terminator' } as const;
+
+  it('直接提交不支持系统现状的节点返回 400', async () => {
+    const f = seedBaseCanvas();
+    const before = storedCanvas(f.canvasId);
+    const body = await putDraft(f, ALICE, { ...convert, ...change }, 400);
+    assert.equal(body.error, 'invalid_input');
+    assert.deepEqual(storedCanvas(f.canvasId), before);
+  });
+
+  for (const [action, first, second] of [
+    ['分别修改', change, { systemStatus: 'trace' }],
+    ['清除与修改', clear, change],
+    ['修改与清除', change, clear],
+    ['同时清除', clear, clear],
+  ] as const) {
+    it(`${action}按同字段冲突处理，返回 409 且保留先提交的版本`, async () => {
+      const f = seedBaseCanvas({ systemStatus: 'present' });
+      await putDraft(f, ALICE, first, 200);
+      const before = storedCanvas(f.canvasId);
+      const body = await putDraft(f, ADMIN, second, 409);
+      assert.equal(body.error, 'conflict');
+      assert.equal(body.conflicts?.[0]?.type, 'node_modified_both');
+      assert.equal(body.conflicts[0].field, 'systemStatus');
+      assert.deepEqual(storedCanvas(f.canvasId), before);
+    });
+  }
+
+  for (const [action, changes] of [['修改', change], ['清除', clear]] as const) {
+    for (const stale of [false, true]) {
+      it(`非作者不能${action}系统现状（${stale ? '旧版合并' : '直接保存'}）`, async () => {
+        const f = seedBaseCanvas({ systemStatus: 'present' });
+        if (stale) await putDraft(f, ALICE, rename, 200);
+        const before = storedCanvas(f.canvasId);
+        const body = await putDraft(f, BOB, changes, 403);
+        assert.equal(body.error, 'forbidden_modify_others_node');
+        assert.deepEqual(storedCanvas(f.canvasId), before);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) {
+    const order = reverse ? '后提交' : '先提交';
+    for (const [action, changes] of [
+      ['修改', change], ['清除', clear], ['清除并改为起止节点', { ...convert, ...clear }],
+    ] as const) {
+      it(`${action}（${order}）与改名能自动合并，回包与落库一致`, async () => {
+        const f = seedBaseCanvas({ systemStatus: 'present' });
+        await putDraft(f, ALICE, reverse ? rename : changes, 200);
+        const body = await putDraft(f, ADMIN, reverse ? changes : rename, 200);
+        assert.equal(body.merged, true);
+        const saved = storedCanvas(f.canvasId);
+        assert.equal(saved.version, 3);
+        const project = JSON.parse(saved.data) as MultiCanvasProjectInput;
+        const node = project.sheets[0].nodes[0];
+        assert.deepEqual(body.mergedData?.sheets[0].nodes[0], node);
+        assert.equal(node.name, rename.name);
+        assert.equal(node.type, 'type' in changes ? changes.type : 'process');
+        assert.equal(node.systemStatus, changes.systemStatus);
+        assert.equal(Object.hasOwn(node, 'systemStatus'), changes.systemStatus !== undefined);
+      });
+    }
+
+    it(`添加状态（${order}）与变更为起止节点组合非法，返回 409，版本与内容不变`, async () => {
+      const f = seedBaseCanvas();
+      await putDraft(f, ALICE, reverse ? convert : change, 200);
+      const before = storedCanvas(f.canvasId);
+      assert.equal(before.version, 2);
+      const body = await putDraft(f, ADMIN, reverse ? change : convert, 409);
+      assert.equal(body.error, 'conflict');
+      const [violation] = checkNodeTypeRules({
+        sheets: [{ id: 's1', nodes: [{ id: 'n1', ...change, ...convert }] }],
+      });
+      assert.equal(violation.targetId, 'n1');
+      assert.deepEqual(body.conflicts, [{ type: 'node_type_rule_violation', ...violation }]);
+      assert.deepEqual(storedCanvas(f.canvasId), before);
+    });
+  }
+});
 
 /** Alice 推 v=1 → v=2：改 n1.name */
 async function aliceAdvanceToV2(canvasId: number, baseData: MultiCanvasProjectInput) {

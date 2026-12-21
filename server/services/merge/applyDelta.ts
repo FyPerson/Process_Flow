@@ -14,6 +14,7 @@
 // - assertProjectIntegrity 复跑兜底（R-Day2-2）
 // - E2 自动去重（同 ID 完全等价 / 不同 ID 同语义同非语义）
 
+import { checkNodeTypeRules } from '../../schemas/checkNodeTypeRules.ts';
 import {
   assertProjectIntegrity,
   DataIntegrityError,
@@ -151,6 +152,15 @@ export function applyDelta(
           message: `当前激活 sheet ${merged.activeSheetId} 已被对方删除`,
         },
       ],
+    };
+  }
+
+  // 两份合法草稿的不同字段组合后可能不兼容，应返回 409，避免被完整性检查判为数据损坏。
+  const violations = checkNodeTypeRules(merged);
+  if (violations.length > 0) {
+    return {
+      ok: false,
+      conflicts: violations.map((v) => ({ type: 'node_type_rule_violation', ...v })),
     };
   }
 

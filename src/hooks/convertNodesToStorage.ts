@@ -30,6 +30,7 @@ export interface StorageNode {
   detailConfig?: unknown;
   subType?: 'start' | 'end';
   backgroundColor?: string;
+  systemStatus?: FlowNodeData['systemStatus'];
   // P3C/P3D-1 元信息（服务端 stripServerAttributionForSaveInput 会清掉伪造值，
   // 客户端原样回传是为了让本地 dirty 判断稳定 + 切 sheet 不丢 creator）
   creator_id?: number;
@@ -181,6 +182,7 @@ export function convertNodesToStorage(nodes: Node<FlowNodeData>[]): StorageNode[
       // P3D-1 codex 必修 3：creator_id/creator_username 反向透传（同分组节点说明）
       creator_id: node.data.creator_id as number | undefined,
       creator_username: node.data.creator_username as string | undefined,
+      ...(node.data.systemStatus !== undefined ? { systemStatus: node.data.systemStatus } : {}),
       // S0（方案 §4.9）：历史普通节点可能带文本框三字段，原样透传（编辑入口仍只在文本框）
       ...pickTextStyleFields(node.data),
     };

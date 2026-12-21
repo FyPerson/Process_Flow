@@ -89,6 +89,18 @@ describe('applyTextResize', () => {
     assert.strictEqual(applyTextResize(replaced, 'n_text1', 400, 90, ALICE, true), replaced);
   });
 
+  it('管理员修改他人、操作者修改本地新建、等于尺寸上限均放行', () => {
+    const [original] = loaded();
+    const other = { ...original, data: { ...original.data, creator_id: 99, __canEdit: undefined } };
+    const admin = { ...ALICE, role: 'admin' } as UserPublic;
+    const local = { ...other, data: { ...other.data, __localNew: true } };
+    assert.equal(applyTextResize([other], other.id, 500, 90, admin, true)[0].style?.width, 500);
+    assert.equal(applyTextResize([local], local.id, 500, 90, ALICE, true)[0].style?.width, 500);
+    const [max] = applyTextResize([original], original.id, 10000, 10000, ALICE, true);
+    assert.equal(max.style?.width, 10000);
+    assert.equal(max.style?.height, 10000);
+  });
+
   it('目标不存在 / 非法宽高 → 原样返回', () => {
     const nodes = loaded();
     assert.strictEqual(applyTextResize(nodes, 'nope', 400, 90, ALICE, true), nodes);

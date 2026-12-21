@@ -164,6 +164,7 @@ export function storageNodeToFlowNode(
       subType: node.subType,
       backgroundColor: node.backgroundColor,
       relatedNodeIds: node.relatedNodeIds,
+      ...(node.systemStatus !== undefined ? { systemStatus: node.systemStatus } : {}),
       // 注入 readOnly 让 CustomNode 自己感知（用于 NodeResizer / 双击改名）
       readOnly,
       // P3D-1：节点元信息透传（canEditNodeData 据 creator_id 判定可编辑）

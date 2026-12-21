@@ -47,6 +47,7 @@ const CONFLICT_TYPE_LABEL: Record<ConflictType, string> = {
   sheet_removed_modified: '工作表已删除但被修改',
   sheet_meta_conflict: '工作表元信息冲突',
   project_meta_conflict: '项目元信息冲突',
+  node_type_rule_violation: '合并后节点类型与属性或关联关系不兼容',
   active_sheet_missing: '当前工作表已被对方删除',
 };
 

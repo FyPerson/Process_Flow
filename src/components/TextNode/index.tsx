@@ -10,7 +10,7 @@ import {
 
 import { FlowNodeData, TextFontKey } from '../../types/flow';
 import { useAuth } from '../../auth/AuthContext';
-import { applyTextResize } from './applyTextResize';
+import { applyTextResize, canResizeText } from './applyTextResize';
 
 interface TextNodeProps extends NodeProps {
   style?: CSSProperties;
@@ -71,10 +71,7 @@ export const TextNode = memo(({ id, data, selected, style }: TextNodeProps) => {
 
   const text = nodeData.name || '请输入说明文字';
 
-  // 与 CustomNode 同口径：画布只读（readOnly）或节点不可编辑（__canEdit === false）都不可改尺寸
-  // __canEdit 为 undefined（未派生）默认放行
-  const readOnly = (nodeData as { readOnly?: boolean }).readOnly === true;
-  const canEdit = !readOnly && (nodeData as { __canEdit?: boolean }).__canEdit !== false;
+  const canEdit = canResizeText(nodeData, user, !guest);
 
   const wrapperStyle = useMemo<CSSProperties>(
     () => ({
@@ -111,7 +108,7 @@ export const TextNode = memo(({ id, data, selected, style }: TextNodeProps) => {
 
   // 写回 style.width/height（保存链路读 style，见 applyTextResize.ts 注释）
   const handleResize = (width: number, height: number) => {
-    setNodes((nodes) => applyTextResize(nodes, id, width, height, user, !guest && !readOnly));
+    setNodes((nodes) => applyTextResize(nodes, id, width, height, user, !guest));
     // 通知 React Flow 更新节点内部状态（含兼容 Handle 位置），让连到文本框的边跟随
     updateNodeInternals(id);
   };

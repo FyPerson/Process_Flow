@@ -5,7 +5,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MultiCanvasProjectSchema } from './canvas.ts';
+import { ImportCanvasRequestSchema, MultiCanvasProjectSchema, SaveCanvasRequestSchema } from './canvas.ts';
+import { checkNodeTypeRules, type SystemStatus } from './checkNodeTypeRules.ts';
 
 // ============================================================
 // 工厂 helper（仅本文件用，与 computeDelta.test.ts 各自独立）
@@ -18,6 +19,7 @@ type Node = {
   position: { x: number; y: number };
   size: { width: number; height: number };
   expandable: boolean;
+  systemStatus?: SystemStatus;
   parentId?: string;
   textFontFamily?: 'heiti' | 'yahei' | 'kaiti' | 'songti' | 'fangsong';
   textFontSize?: number;
@@ -56,6 +58,50 @@ function makeProject(nodes: Node[]) {
 // ============================================================
 // Tests
 // ============================================================
+
+describe('系统现状标注（S1）', () => {
+  for (const type of ['process', 'decision', 'data', 'subprocess'] as const) {
+    it(`${type} 支持三种标注，省略即未标注`, () => {
+      for (const systemStatus of ['present', 'absent', 'trace', undefined] as const) {
+        const data = makeProject([makeNode('n1', type, { systemStatus })]);
+        assert.deepEqual(checkNodeTypeRules(data), []);
+        const parsed = MultiCanvasProjectSchema.parse(data);
+        assert.equal(parsed.sheets[0].nodes[0].systemStatus, systemStatus);
+      }
+    });
+  }
+
+  it('拒绝枚举之外的值、空字符串和 null', () => {
+    for (const systemStatus of ['unknown', '', null, 0, false]) {
+      const data = makeProject([makeNode('n1')]);
+      const result = MultiCanvasProjectSchema.safeParse({
+        ...data,
+        sheets: [{ ...data.sheets[0], nodes: [{ ...data.sheets[0].nodes[0], systemStatus }] }],
+      });
+      assert.equal(result.success, false);
+    }
+  });
+
+  for (const type of ['terminator', 'group', 'text'] as const) {
+    it(`${type} 带状态时，导入、保存和共享规则报告同一问题`, () => {
+      const data = makeProject([makeNode('n1', type, { systemStatus: 'present' })]);
+      const violations = checkNodeTypeRules(data);
+      assert.equal(violations.length, 1);
+      assert.equal(violations[0].sheetId, 's1');
+      assert.equal(violations[0].targetId, 'n1');
+      for (const result of [
+        ImportCanvasRequestSchema.safeParse({ data }),
+        SaveCanvasRequestSchema.safeParse({ baseVersion: 1, data }),
+      ]) {
+        assert.equal(result.success, false);
+        assert.equal(result.error.issues[0].message, violations[0].message);
+      }
+      data.sheets[0].nodes[0].systemStatus = undefined;
+      assert.deepEqual(checkNodeTypeRules(data), []);
+      assert.equal(MultiCanvasProjectSchema.safeParse(data).success, true);
+    });
+  }
+});
 
 describe('MultiCanvasProjectSchema parentId 校验（codex 六审 L2）', () => {
   it('1. parentId 自引用 → schema 拒绝', () => {

@@ -30,6 +30,7 @@ export type ConflictType =
   | 'sheet_removed_modified'
   | 'sheet_meta_conflict'
   | 'project_meta_conflict'
+  | 'node_type_rule_violation'
   | 'active_sheet_missing';
 
 /** 镜像 server/services/merge/types.ts Conflict */
