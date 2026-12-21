@@ -105,3 +105,26 @@ it('本地新建的泳道在只读画布上或未登录时也禁止修改', () =
     assert.equal(node.draggable, false);
   }
 });
+
+it('非作者切换页签再返回，泳道和文本框都保持原作者与只读权限', () => {
+  const empty = { ...saved };
+  delete empty.textColor;
+  delete empty.textFontFamily;
+  delete empty.textFontSize;
+  let rows: LoadedStorageNode[] = [empty, { ...saved, type: 'text', id: 'n_note', hidden: false }];
+  for (let round = 0; round < 2; round++) {
+    const loaded = rows.map(n => storageNodeToFlowNode(n, { user: other, canvasWritable: true, readOnly: false }));
+    for (const node of loaded) {
+      assert.equal(node.data.creator_id, author.id);
+      assert.equal(node.data.__localNew, false);
+      assert.equal(node.data.__canEdit, false);
+      assert.equal(node.draggable, false);
+    }
+    const output = convertNodesToStorage(loaded);
+    for (const key of ['textFontFamily', 'textFontSize', 'textColor']) {
+      assert.equal(Object.hasOwn(output[0], key), false);
+    }
+    assert.equal(output[1].textFontSize, 18);
+    rows = JSON.parse(JSON.stringify(output));
+  }
+});

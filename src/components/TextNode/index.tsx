@@ -59,7 +59,7 @@ const COMPAT_HANDLES: { id: string; type: 'source' | 'target'; position: Positio
   { id: 'bottom-target', type: 'target', position: Position.Bottom },
 ];
 
-export const TextNode = memo(({ id, data, selected, style }: TextNodeProps) => {
+export const TextNode = memo(({ id, data, selected }: TextNodeProps) => {
   const nodeData = data as unknown as FlowNodeData;
   const { user, readOnly: guest } = useAuth();
   const { setNodes } = useReactFlow();

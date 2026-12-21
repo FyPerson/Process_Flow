@@ -189,3 +189,10 @@ describe('S4 新建分组', () => {
     assert.equal(group.selected, true);
   });
 });
+
+it('连续点击自动布局，位置与方向不变时返回原数组', () => {
+  const edges = [{ id: 'a-b', source: a.id, target: b.id }];
+  const once = getLayoutedNodes([lane, a, b], edges);
+  assert.strictEqual(getLayoutedNodes(once, edges), once);
+  assert.notStrictEqual(getLayoutedNodes(once, edges, 'LR'), once);
+});

@@ -825,7 +825,7 @@ export function BusinessFlowVisualization() {
 
     // 四种业务节点均需可标注。传给编辑器的集合也用于保存，不能在这里丢弃子流程和连线。
     return { processedNodes: flowNodes, processedEdges: flowEdges };
-  }, [activeSheet, activeSheetId, readOnly, user, canvasWritable, missingLaneOwners, canvasId]);
+  }, [activeSheet, readOnly, user, canvasWritable, missingLaneOwners, canvasId]);
 
   // 初始加载
   // 默认数据只用于"无 URL canvasId 且 hook 也没拉到本地数据"的场景；

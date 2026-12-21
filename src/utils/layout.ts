@@ -49,14 +49,17 @@ export function getLayoutedNodes<T extends Node>(nodes: T[], edges: Edge[], dire
   dagre.layout(graph);
 
   const horizontal = direction === 'LR';
-  return nodes.map((node) => {
+  const targetPosition = horizontal ? Position.Left : Position.Top;
+  const sourcePosition = horizontal ? Position.Right : Position.Bottom;
+  let changed = false;
+  const next = nodes.map((node) => {
     if (!ids.has(node.id)) return node;
     const { x, y, width, height } = graph.node(node.id);
-    return {
-      ...node,
-      targetPosition: horizontal ? Position.Left : Position.Top,
-      sourcePosition: horizontal ? Position.Right : Position.Bottom,
-      position: { x: x - width / 2, y: y - height / 2 },
-    };
+    const position = { x: x - width / 2, y: y - height / 2 };
+    if (node.position.x === position.x && node.position.y === position.y &&
+        node.targetPosition === targetPosition && node.sourcePosition === sourcePosition) return node;
+    changed = true;
+    return { ...node, targetPosition, sourcePosition, position };
   });
+  return changed ? next : nodes;
 }

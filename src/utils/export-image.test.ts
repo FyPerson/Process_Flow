@@ -12,6 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  laneExportFrame,
   safeFilename,
   formatExportTimestamp,
   buildExportFilename,
@@ -72,4 +73,19 @@ test('buildExportFilename: 支持 png/jpg/svg 三种扩展名', () => {
 test('buildExportFilename: canvasName 含非法字符被过滤', () => {
   const fn = buildExportFilename('a/b:c*d', 'png');
   assert.match(fn, /^a_b_c_d-\d{8}-\d{4}\.png$/);
+});
+
+test('泳道长图按完整边界导出，含负坐标起点与首尾留白', () => {
+  const frame = laneExportFrame({ left: -120, top: -90, right: 2280, bottom: 3590 }, 1.5);
+  assert.equal(frame.width, 2448);
+  assert.equal(frame.height, 3728);
+  assert.equal(frame.style.transform, 'translate(144px, 114px) scale(1)');
+});
+
+test('超大画布等比缩放，异常范围明确报错', () => {
+  const frame = laneExportFrame({ left: 0, top: 0, right: 30000, bottom: 60000 }, 1.5);
+  assert.ok(frame.height * 1.5 <= 8192);
+  assert.ok(frame.width * frame.height * 2.25 <= 24100000);
+  assert.ok(Math.abs(frame.height / frame.width - 2) < 0.01);
+  assert.throws(() => laneExportFrame({ left: NaN, top: 0, right: 20, bottom: 20 }, 1.5));
 });

@@ -70,7 +70,7 @@ function getViewportElement(): HTMLElement {
 export interface ExportImageOptions {
   /** 背景色，默认 '#ffffff'；SVG 传 null 可保持透明 */
   backgroundColor?: string | null;
-  /** 设备像素比，默认 2（高清） */
+  /** 设备像素比，默认 1.5 */
   pixelRatio?: number;
   /** 截图前钩子：调用方在此调 fitView() 并 await 一帧让 viewport transform 稳定 */
   beforeCapture?: () => Promise<void> | void;
@@ -81,6 +81,55 @@ const DEFAULT_OPTIONS = {
   pixelRatio: 1.5,
 };
 
+type Bounds = { left: number; top: number; right: number; bottom: number };
+
+// React Flow 的最小缩放会限制 fitView，长泳道上下端可能仍在画面外。
+// 把实际内容边界转为导出克隆的坐标，留白并限制像素总量，不改编辑器缩放下限。
+export function laneExportFrame(bounds: Bounds, ratio: number) {
+  const { left, top, right, bottom } = bounds;
+  const w = right - left, h = bottom - top;
+  if (![left, top, w, h, ratio].every(Number.isFinite) || w <= 0 || h <= 0 || ratio <= 0) {
+    throw new Error('未取得有效的泳道范围，请等待画布加载后重试');
+  }
+  const margin = 24;
+  const width = w + 2 * margin, height = h + 2 * margin;
+  // 默认按 1:1 画布坐标输出。超长或超宽时等比收缩，限制最长边及总像素。
+  const scale = Math.min(1, 8100 / ratio / Math.max(width, height),
+    Math.sqrt(24000000 / (width * height)) / ratio);
+  return {
+    width: Math.ceil(width * scale), height: Math.ceil(height * scale),
+    style: {
+      transformOrigin: '0 0',
+      transform: `translate(${(margin - left) * scale}px, ${(margin - top) * scale}px) scale(${scale})`,
+    },
+  };
+}
+
+function lanePngOptions(viewport: HTMLElement, ratio: number) {
+  if (!viewport.querySelector('.react-flow__node-lane')) return {};
+  const host = viewport.closest('.react-flow');
+  if (!host) return {};
+  const screen = host.getBoundingClientRect();
+  const origin = viewport.getBoundingClientRect();
+  const zoom = new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a;
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const item of Array.from(viewport.querySelectorAll<Element>(
+    '.react-flow__node, .react-flow__edge, .react-flow__edgelabel-renderer > *',
+  ))) {
+    const rect = item.getBoundingClientRect();
+    if ((!rect.width && !rect.height) || getComputedStyle(item).visibility === 'hidden') continue;
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  if (left >= screen.left && right <= screen.right && top >= screen.top && bottom <= screen.bottom) return {};
+  return laneExportFrame({
+    left: (left - origin.left) / zoom, top: (top - origin.top) / zoom,
+    right: (right - origin.left) / zoom, bottom: (bottom - origin.top) / zoom,
+  }, ratio);
+}
+
 export async function exportCanvasAsPng(
   canvasName: string,
   options: ExportImageOptions = {},
@@ -89,6 +138,7 @@ export async function exportCanvasAsPng(
   const el = getViewportElement();
   const opts = { ...DEFAULT_OPTIONS, ...options };
   const dataUrl = await toPng(el, {
+    ...lanePngOptions(el, opts.pixelRatio),
     backgroundColor: opts.backgroundColor ?? undefined,
     pixelRatio: opts.pixelRatio,
     ...HTML_TO_IMAGE_PERF_OPTS,

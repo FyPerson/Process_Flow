@@ -211,7 +211,7 @@ export function useFlowHandlers({
                 triggerAutoSave();
             }, 0);
         },
-        [onNodesChange, setNodes, setEdges, saveHistory, triggerAutoSave, isUndoRedoRef, isDraggingRef, dragHistoryTimerRef, setSelectedElement, setShowPanel, nodes, edges, user, canvasWritable, canvasVisibility, onForbiddenRemove],
+        [onNodesChange, setNodes, setEdges, saveHistory, triggerAutoSave, isUndoRedoRef, isDraggingRef, dragHistoryTimerRef, setSelectedElement, setShowPanel, nodes, user, canvasWritable, canvasVisibility, onForbiddenRemove],
     );
 
     // 包装 onEdgesChange 以检测删除操作

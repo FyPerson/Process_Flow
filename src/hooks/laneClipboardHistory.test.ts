@@ -179,13 +179,15 @@ describe('撤销和重做泳道', () => {
 
 // 用 React 自带的静态渲染器取得真实 hook，直接调用历史操作，不启动浏览器或服务。
 function makeHistory() {
-  let history!: ReturnType<typeof useFlowHistory>;
-  function Probe() {
-    history = useFlowHistory();
+  type History = ReturnType<typeof useFlowHistory>;
+  const captured: History[] = [];
+  function Probe({ receive }: { receive: (value: History) => void }) {
+    receive(useFlowHistory());
     return null;
   }
-  renderToStaticMarkup(createElement(Probe));
-  return history;
+  renderToStaticMarkup(createElement(Probe, { receive: (value: History) => captured.push(value) }));
+  assert.equal(captured.length, 1);
+  return captured[0];
 }
 
 describe('撤销后的连续操作', () => {
