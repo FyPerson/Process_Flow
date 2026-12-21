@@ -214,8 +214,10 @@ describe('S0 往返 ②：规范化基线下的完整差异为空', () => {
 describe('S0 往返：未设置时不产生键', () => {
   for (const n of PLAIN_NODES) {
     it(`${n.type}：未设置三字段 → 往返后三个键都不存在，且与基线完全一致`, () => {
-      const [out] = roundtrip([n]);
+      const [raw] = convertNodesToStorage(load([n]));
+      const out = clone(raw);
       for (const k of ['textFontFamily', 'textFontSize', 'textColor']) {
+        assert.equal(Object.hasOwn(raw, k), false, `序列化前不应存在 ${k}`);
         assert.equal(k in out, false, `${k} 不应产生键`);
       }
       assert.deepEqual(out, clone(n));

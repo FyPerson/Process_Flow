@@ -256,6 +256,26 @@ for (const { field, base, v1, v2 } of FIELD_CASES) {
       }
     });
 
+    for (const value of [v1, undefined]) {
+      it(`逆序提交：先改名，后${value === undefined ? '清除' : '修改'} ${field}`, () => {
+        const { canvasId, baseData } = seedCanvas();
+        assert.ok(saveCanvas({
+          id: canvasId, baseVersion: 1, data: withT1(baseData, { name: 'renamed' }), user: ADMIN,
+        }).ok);
+        const result = saveCanvas({
+          id: canvasId, baseVersion: 1, data: withT1(baseData, { [field]: value }), user: ALICE,
+        });
+        assert.ok(result.ok && result.merged, JSON.stringify(result));
+        const saved = persistedT1(canvasId);
+        assert.equal(saved.name, 'renamed');
+        assert.equal(saved[field], value);
+        assert.equal(Object.hasOwn(saved, field), value !== undefined);
+        for (const other of FIELD_CASES) {
+          if (other.field !== field) assert.equal(saved[other.field], other.base);
+        }
+      });
+    }
+
     it(`4. 一人清除 ${field}、一人改为另一值 → 409 冲突`, () => {
       const { canvasId, baseData } = seedCanvas();
       assert.equal(

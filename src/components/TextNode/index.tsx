@@ -9,6 +9,7 @@ import {
 } from '@xyflow/react';
 
 import { FlowNodeData, TextFontKey } from '../../types/flow';
+import { useAuth } from '../../auth/AuthContext';
 import { applyTextResize } from './applyTextResize';
 
 interface TextNodeProps extends NodeProps {
@@ -60,6 +61,7 @@ const COMPAT_HANDLES: { id: string; type: 'source' | 'target'; position: Positio
 
 export const TextNode = memo(({ id, data, selected, style }: TextNodeProps) => {
   const nodeData = data as unknown as FlowNodeData;
+  const { user, readOnly: guest } = useAuth();
   const { setNodes } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
 
@@ -109,7 +111,7 @@ export const TextNode = memo(({ id, data, selected, style }: TextNodeProps) => {
 
   // 写回 style.width/height（保存链路读 style，见 applyTextResize.ts 注释）
   const handleResize = (width: number, height: number) => {
-    setNodes((nodes) => applyTextResize(nodes, id, width, height, canEdit));
+    setNodes((nodes) => applyTextResize(nodes, id, width, height, user, !guest && !readOnly));
     // 通知 React Flow 更新节点内部状态（含兼容 Handle 位置），让连到文本框的边跟随
     updateNodeInternals(id);
   };
@@ -123,6 +125,8 @@ export const TextNode = memo(({ id, data, selected, style }: TextNodeProps) => {
         minHeight={24}
         lineStyle={{ borderColor: '#6366f1' }}
         handleStyle={{ background: '#6366f1', width: 8, height: 8 }}
+        maxWidth={10000}
+        maxHeight={10000}
         onResize={(_, params) => handleResize(params.width, params.height)}
         onResizeEnd={(_, params) => handleResize(params.width, params.height)}
       />

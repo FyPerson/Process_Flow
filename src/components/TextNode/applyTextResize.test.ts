@@ -47,7 +47,7 @@ function loaded(): Node<FlowNodeData>[] {
 describe('applyTextResize', () => {
   it('canEdit=true：目标节点 style.width/height 更新，其余字段与其他节点不变', () => {
     const nodes = loaded();
-    const out = applyTextResize(nodes, 'n_text1', 400, 90, true);
+    const out = applyTextResize(nodes, 'n_text1', 400, 90, ALICE, true);
     const t = out.find((n) => n.id === 'n_text1')!;
     assert.equal(t.style?.width, 400);
     assert.equal(t.style?.height, 90);
@@ -65,28 +65,40 @@ describe('applyTextResize', () => {
   it('style 里的其他键保留', () => {
     const nodes = loaded();
     nodes[0] = { ...nodes[0], style: { ...nodes[0].style, color: 'red' } };
-    const out = applyTextResize(nodes, 'n_text1', 300, 50, true);
+    const out = applyTextResize(nodes, 'n_text1', 300, 50, ALICE, true);
     assert.equal(out[0].style?.color, 'red');
     assert.equal(out[0].style?.width, 300);
   });
 
   it('canEdit=false：原样返回（同一数组引用），不改任何节点', () => {
     const nodes = loaded();
-    const out = applyTextResize(nodes, 'n_text1', 400, 90, false);
+    const out = applyTextResize(nodes, 'n_text1', 400, 90, ALICE, false);
     assert.strictEqual(out, nodes);
     assert.equal(out[0].style?.width, 280);
   });
 
+  it('回写前权限变化、过期控制柄、超限尺寸均不修改节点', () => {
+    const nodes = loaded();
+    for (const changed of [{ creator_id: 99, __canEdit: true }, { readOnly: true }, { __canEdit: false }]) {
+      const latest = [{ ...nodes[0], data: { ...nodes[0].data, ...changed } }];
+      assert.strictEqual(applyTextResize(latest, 'n_text1', 400, 90, ALICE, true), latest);
+    }
+    assert.strictEqual(applyTextResize(nodes, 'n_text1', 400, 90, null, true), nodes);
+    assert.strictEqual(applyTextResize(nodes, 'n_text1', 10001, 90, ALICE, true), nodes);
+    const replaced = [{ ...nodes[0], type: 'custom' }];
+    assert.strictEqual(applyTextResize(replaced, 'n_text1', 400, 90, ALICE, true), replaced);
+  });
+
   it('目标不存在 / 非法宽高 → 原样返回', () => {
     const nodes = loaded();
-    assert.strictEqual(applyTextResize(nodes, 'nope', 400, 90, true), nodes);
-    assert.strictEqual(applyTextResize(nodes, 'n_text1', NaN, 90, true), nodes);
-    assert.strictEqual(applyTextResize(nodes, 'n_text1', 400, -1, true), nodes);
-    assert.strictEqual(applyTextResize(nodes, 'n_text1', Infinity, 90, true), nodes);
+    assert.strictEqual(applyTextResize(nodes, 'nope', 400, 90, ALICE, true), nodes);
+    assert.strictEqual(applyTextResize(nodes, 'n_text1', NaN, 90, ALICE, true), nodes);
+    assert.strictEqual(applyTextResize(nodes, 'n_text1', 400, -1, ALICE, true), nodes);
+    assert.strictEqual(applyTextResize(nodes, 'n_text1', Infinity, 90, ALICE, true), nodes);
   });
 
   it('串联保存转换：改尺寸后 convertNodesToStorage 输出的 size 是新值（刷新不回旧尺寸）', () => {
-    const resized = applyTextResize(loaded(), 'n_text1', 400, 90, true);
+    const resized = applyTextResize(loaded(), 'n_text1', 400, 90, ALICE, true);
     const out = convertNodesToStorage(resized);
     const t = out.find((n) => n.id === 'n_text1')!;
     assert.deepEqual(t.size, { width: 400, height: 90 });
