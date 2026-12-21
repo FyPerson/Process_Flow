@@ -38,6 +38,7 @@ export function pickLaneExtras(value: unknown): Pick<StorageNode, (typeof EXTRA_
 
 // 底色只接受颜色，不把原文件的背景图、定位、层级或鼠标属性带进页面。
 export function lanePaint(value: unknown): string | undefined {
-  return typeof value === 'string' && /^(?:#[0-9a-f]{3,8}|[a-z]+|(?:rgb|hsl)a?\([\d., %/+-]+\))$/i.test(value)
+  return typeof value === 'string' && /^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|[a-z]+|(?:rgb|hsl)a?\([\d., %/+-]+\))$/i.test(value)
+    && (typeof CSS === 'undefined' || CSS.supports('color', value))
     ? value : undefined;
 }

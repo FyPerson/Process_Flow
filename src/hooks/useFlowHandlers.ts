@@ -83,19 +83,24 @@ export function useFlowHandlers({
     // 这里反推回来供 canEditNodeData 用 —— 不要让此处再独立计算 canvasWritable，否则破坏单一口径。
     const canvasWritable = !readOnly;
     // 使用同一次渲染提交的节点和连线。自动保存由 FlowCanvas 的 onDataChange 处理。
+    const pendingEditId = useRef<string | null>(null);
     const previousNodes = useRef(nodes);
     useLayoutEffect(() => {
         const before = previousNodes.current;
         previousNodes.current = nodes;
-        if (!isUndoRedoRef.current && hasCommittedEdit(before, nodes)) saveHistory(nodes, edges);
+        const id = pendingEditId.current;
+        pendingEditId.current = null;
+        if (!isUndoRedoRef.current && id !== null && hasCommittedEdit(before, nodes, id)) {
+            saveHistory(nodes, edges);
+        }
     }, [nodes, edges, saveHistory, isUndoRedoRef]);
 
     // Ctrl 混选时，React Flow 会同时上报所有选中节点的位移。
     // 只有从标题起拖才移动该条泳道，也不让它带走上层节点。
     const draggedLane = useRef<string | null>(null);
-    const onNodeDragStart = useCallback<OnNodeDrag<Node<FlowNodeData>>>((event, node) => {
-        draggedLane.current = node?.type === 'lane' && event.target instanceof Element &&
-            event.target.closest('.lane-node__title') ? node.id : null;
+    const onNodeDragStart = useCallback<OnNodeDrag<Node<FlowNodeData>>>((_event, node) => {
+        // dragHandle 在按下时已限制标题。越过拖动阈值时指针可能早已离开标题区域。
+        draggedLane.current = node?.type === 'lane' ? node.id : null;
     }, []);
     const onNodeDragStop = useCallback(() => { draggedLane.current = null; }, []);
     const isBoxSelecting = useRef(false);
@@ -129,7 +134,12 @@ export function useFlowHandlers({
                 onForbiddenRemove();
             }
 
-            // 先应用变化
+            for (const change of filteredChanges) {
+                if (change.type === 'dimensions' && change.resizing === false &&
+                    nodes.some(n => n.id === change.id && n.type === 'lane')) {
+                    pendingEditId.current = change.id;
+                }
+            }
             onNodesChange(filteredChanges);
 
             if (isUndoRedoRef.current) {
@@ -449,10 +459,12 @@ export function useFlowHandlers({
             // 系统现状仅接受单独的补丁。面板按 id 从 allNodes 读取最新值，无需回写点击时的快照。
             if ('systemStatus' in dataUpdates) {
                 if (updatedStyle || Object.keys(dataUpdates).length !== 1) return;
+                pendingEditId.current = nodeId;
                 setNodes((current) => applySystemStatus(current, nodeId, dataUpdates.systemStatus, user, canvasWritable));
                 return;
             }
             if (targetNode.type === 'lane') {
+                pendingEditId.current = nodeId;
                 setNodes((current) => updateLane(current, nodeId, dataUpdates, updatedStyle, user, canvasWritable));
                 return;
             }

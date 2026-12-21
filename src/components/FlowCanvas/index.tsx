@@ -823,13 +823,11 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   // 键盘快捷键支持
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // 如果焦点在输入框或文本域中，不拦截快捷键，让浏览器原生功能生效
-      const target = e.target as HTMLElement;
-      const isInputElement =
-        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
-
-      if (isInputElement) {
-        // 在输入框中，不拦截，让浏览器原生功能工作
+      // 所有画布快捷键共用同一入口。在表单、编辑区及 IME 输入中始终交给浏览器。
+      const target = e.target;
+      if (e.isComposing || e.defaultPrevented ||
+          (target instanceof Element && (target.closest('input, textarea, select, .nokey, [role="textbox"]') ||
+              (target instanceof HTMLElement && target.isContentEditable)))) {
         return;
       }
 
@@ -917,7 +915,6 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
 
       // 输入框已在入口排除。两种删除键共用权限检查与二次确认。
       if (e.key === 'Backspace' || e.key === 'Delete') {
-        if (e.isComposing || e.defaultPrevented) return;
         e.preventDefault();
         if (!readOnly) handleDelete();
       }
@@ -1143,6 +1140,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           onNodesChange={wrappedOnNodesChange}
           onNodeDragStart={onNodeDragStart}
           onNodeDragStop={onNodeDragStop}
+          onSelectionDragStart={onNodeDragStop}
           onSelectionStart={onSelectionStart}
           onSelectionEnd={onSelectionEnd}
           onPointerCancel={onSelectionEnd}

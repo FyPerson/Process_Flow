@@ -103,9 +103,11 @@ it('无效状态仍计入母集，拒绝和同值更新不写历史，单次改�
   Object.assign(invalid.data, { systemStatus: 'legacy' });
   const before = [example('process', 'present'), invalid];
   assert.deepEqual(countSystemStatus(before), { present: 1, absent: 0, trace: 0, unmarked: 1 });
-  assert.equal(hasCommittedEdit(before, applySystemStatus(before, 'process', 'trace', other, true)), false);
-  assert.equal(hasCommittedEdit(before, applySystemStatus(before, 'process', 'present', author, true)), false);
+  assert.equal(hasCommittedEdit(before, applySystemStatus(before, 'process', 'trace', other, true), 'process'), false);
+  assert.equal(hasCommittedEdit(before, applySystemStatus(before, 'process', 'present', author, true), 'process'), false);
   const next = applySystemStatus(before, 'process', 'trace', author, true);
-  assert.equal(hasCommittedEdit(before, next), true);
-  assert.equal(hasCommittedEdit(next, next), false);
+  assert.equal(hasCommittedEdit(before, next, null), false, '外部替换没有本地编辑意图');
+  assert.equal(hasCommittedEdit(before, next, 'decision'), false, '只处理当前操作目标');
+  assert.equal(hasCommittedEdit(before, next, 'process'), true);
+  assert.equal(hasCommittedEdit(next, next, 'process'), false);
 });

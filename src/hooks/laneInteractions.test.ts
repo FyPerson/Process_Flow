@@ -96,14 +96,24 @@ describe('泳道编辑与权限', () => {
     assert.equal(result[0].width, 310);
     assert.equal(result[0].height, 790);
     assert.equal(result[0].resizing, false);
-    assert.equal(hasCommittedEdit(nodes, result), true, '同批开始、结束也要记录');
+    assert.equal(hasCommittedEdit(nodes, result, 'lane1'), true, '同批开始、结束也要记录');
     const moving = applyNodeChanges(resize.slice(0, 2), nodes);
-    assert.equal(hasCommittedEdit(nodes, moving), false);
-    assert.equal(hasCommittedEdit(moving, result), true);
-    assert.equal(hasCommittedEdit(result, applyNodeChanges(resize.slice(-1), result)), false);
+    assert.equal(hasCommittedEdit(nodes, moving, 'lane1'), false);
+    assert.equal(hasCommittedEdit(moving, result, 'lane1'), true);
+    assert.equal(hasCommittedEdit(result, applyNodeChanges(resize.slice(-1), result), 'lane1'), false);
     assert.deepEqual(result[0].position, { x: 10, y: 10 });
     assert.equal(result[1], nodes[1]);
     assert.deepEqual(filterNodeChangesByPermission(resize, nodes, other, true), []);
     assert.deepEqual(filterNodeChangesByPermission(resize, nodes, author, false), []);
   });
+});
+
+it('泳道改色拒绝异常值；显式恢复默认时不会复用原图底色', () => {
+  const nodes = fixture();
+  for (const background of ['', 'url(invalid)', '#abcde', '#ff00zz']) {
+    assert.equal(updateLane(nodes, 'lane1', {}, { background }, author, true), nodes);
+  }
+  const changed = updateLane(nodes, 'lane1', {}, { background: '#fff' }, author, true);
+  const reset = updateLane(changed, 'lane1', {}, { background: undefined }, author, true);
+  assert.equal(reset[0].style?.background, '#f8fafc');
 });

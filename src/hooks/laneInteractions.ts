@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { Node, NodeChange } from '@xyflow/react';
 import type { UserPublic } from '../auth/api';
+import { lanePaint } from './laneRuntime';
 import { canEditNodeData } from '../auth/canEditNode';
 import type { FlowNodeData } from '../types/flow';
 
@@ -36,9 +37,11 @@ export function updateLane(
   const node = nodes.find((n) => n.id === id);
   if (node?.type !== 'lane' || !canEditNodeData(node.data, user, canvasWritable)) return nodes;
   const name = data.name;
-  const background = style?.background;
+  const hasPaint = style && Object.prototype.hasOwnProperty.call(style, 'background');
+  // 恢复默认要显式覆盖原有底色，不能用缺失值导致旧色重新出现。
+  const background = hasPaint ? style.background ?? '#f8fafc' : undefined;
   if (name !== undefined && (typeof name !== 'string' || name.length > 200)) return nodes;
-  if (background !== undefined && typeof background !== 'string') return nodes;
+  if (background !== undefined && !lanePaint(background)) return nodes;
 
   const rename = name !== undefined && name !== node.data.name;
   const recolor = background !== undefined && background !== node.style?.background;
@@ -51,13 +54,12 @@ export function updateLane(
 }
 
 // 只在受控状态真正提交后保存一份快照。新增、移除和位置拖动已有各自的历史入口。
-export function hasCommittedEdit(previous: FlowNode[], current: FlowNode[]) {
-  if (previous === current || previous.length !== current.length) return false;
-  return current.some((n, index) => {
-    const old = previous[index];
-    if (old === n || old.id !== n.id) return false;
-    if (n.type !== 'lane') return n.data.systemStatus !== old.data.systemStatus;
-    return n.data.name !== old.data.name || n.style?.background !== old.style?.background ||
-      (n.resizing === false && (old.resizing === true || n.width !== old.width || n.height !== old.height));
-  });
+export function hasCommittedEdit(previous: FlowNode[], current: FlowNode[], editId: string | null) {
+  if (previous === current || editId === null) return false;
+  const old = previous.find(n => n.id === editId);
+  const n = current.find(n => n.id === editId);
+  if (!old || !n || old === n || old.type !== n.type) return false;
+  if (n.type !== 'lane') return n.data.systemStatus !== old.data.systemStatus;
+  return n.data.name !== old.data.name || n.style?.background !== old.style?.background ||
+    (n.resizing === false && (old.resizing === true || n.width !== old.width || n.height !== old.height));
 }

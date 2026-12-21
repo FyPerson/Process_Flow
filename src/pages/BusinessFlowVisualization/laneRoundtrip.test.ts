@@ -68,3 +68,13 @@ it('外部样式、描述及其它可选属性只随原图往返，不干扰运�
     assert.deepEqual(convertNodesToStorage([n])[0].style, { ...style, background: '#123456' });
   }
 });
+
+it('未持久化的本地泳道切页后仍可编辑，不凭空增加作者', () => {
+  const input = { ...saved, creator_id: undefined, creator_username: undefined };
+  const n = storageNodeToFlowNode(input, { user: author, canvasWritable: true, readOnly: false });
+  assert.equal(n.data.__localNew, true);
+  assert.equal(n.data.__canEdit, true);
+  assert.equal(n.draggable, true);
+  const [out] = JSON.parse(JSON.stringify(convertNodesToStorage([n])));
+  assert.equal(Object.hasOwn(out, 'creator_id'), false);
+});
