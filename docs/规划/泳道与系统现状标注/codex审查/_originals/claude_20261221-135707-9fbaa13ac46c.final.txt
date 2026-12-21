@@ -1,0 +1,33 @@
+```json
+{
+  "verdict": "allow_with_conditions",
+  "summary": "S1 数据链路主体正确，未发现 critical/high 问题。我静态核实了以下逻辑。（1）清除语义：applyFieldPatches 以 target[field]=change.after 写入 undefined；checkNodeTypeRules 用 `!== undefined` 判断，所以清除并改为 terminator 不会被误判。JSON 序列化后键被移除，测试也用 Object.hasOwn 断言落库与回包一致。（2）合法性分层：请求级违规由 MultiCanvasProjectSchema 的 superRefine 拦截，返回 400；合并后违规在 applyDelta 中、assertProjectIntegrity 之前返回 node_type_rule_violation，因此是 409 而非 500，测试断言了版本与内容不变。（3）权限：systemStatus 已加入 NODE_DIFF_FIELDS，修改或清除会进入 deltaB modified，走 creator/admin 检查并返回 403；直接保存与旧版合并两条路径都有断言。（4）同字段冲突：分别修改、清除与修改、修改与清除、同时清除共四组，均断言 node_modified_both 且 field 为 systemStatus。（5）镜像同步：前后端 ConflictType 已同步，前端 Label 的 Record 穷举可保证类型检查；StorageNodeContentFields、FlowNodeData、StorageNode 已同步；保存与加载用条件展开，避免为旧图产生空键。（6）06 修订：TextNode 的可见判定与 applyTextResize 写回共用 canResizeText。原 readOnly 由 canvasWritable 参数改为在 data.readOnly 内判断，语义等价；管理员、本地新建和尺寸等于上限的正向断言已补。存在 2 项中低问题，需处理或确认后放行。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "medium",
+      "location": "src/hooks/convertNodesToStorage.ts:~186（新增 systemStatus 条件展开）",
+      "evidence": "convertNodesToStorage 只判断 `node.data.systemStatus !== undefined`，不校验 node.type。服务端 schema 对 terminator/group/text 携带 systemStatus 返回 400（canvases.put.test「直接提交不支持系统现状的节点返回 400」）。服务端测试把「改为起止节点」当作合法草稿操作（convert = { type: 'terminator' }）。",
+      "problem": "前端若已有改节点类型的入口，且未同时清除 data.systemStatus，那么把带标注的 process 改为 terminator/text/group 后，每次保存（含自动保存）都会被 400 拒绝，画布持续无法保存，有丢失后续编辑的风险。本批没有前端侧的类型守卫，也没有对应断言。类型切换入口在 S2，不在材料中，影响取决于 S2 是否在切换类型时清除该字段。",
+      "suggestion": "最小修复：在 convertNodesToStorage 中仅当 type 属于 process/decision/data/subprocess 时输出 systemStatus。规则集合可与服务端 STATUS_NODE_TYPES 共用或镜像。补一条断言：terminator 携带 data.systemStatus 时，存储结果不含该键。同时在 S2 复核类型切换路径。"
+    },
+    {
+      "id": "R2",
+      "severity": "low",
+      "location": "server/schemas/canvas.ts:~330（superRefine 中 checkNodeTypeRules 的 addIssue）",
+      "evidence": "path: ['sheets', violation.sheetId, 'nodes', violation.targetId]",
+      "problem": "Zod issue path 按惯例使用数组下标，这里用的是 sheet/node 的 ID。若既有 400 回包、前端或日志按 path 下标定位字段，会定位错误或混淆；同文件其他校验的 path 风格未在材料中给出，无法确认是否一致。",
+      "suggestion": "改为遍历时记录下标，path 用 ['sheets', sheetIndex, 'nodes', nodeIndex, 'systemStatus']，ID 保留在 message 中；或确认与同文件其他 issue 的 path 约定一致。"
+    }
+  ],
+  "unverified_checks": [
+    "未实际运行 703 项测试和三端类型检查。canvases.put.test 中 `body.conflicts[0].field`、canvas.test 中 `result.error.issues` 在可选链或未收窄的 safeParse 联合类型上直接访问；若测试文件纳入 strict 类型检查可能报错，需确认测试是否在 tsc 范围内。",
+    "computeDelta 如何处理「键缺失」与「值为 undefined」的比较，以及两人同时清除为何判定为 node_modified_both 而非等值免冲突：源码未提供，只能依据测试预期推断。",
+    "NodeSchema 是否为 strip 模式；服务端其他按字段白名单复制节点的路径（stripServerAttributionForSaveInput、导入、GET 序列化、nodes_meta 写入）是否保留 systemStatus：未提供。",
+    "前端其他节点复制或转换路径（复制粘贴、导入、子流程过滤、dirty 比较、FlowDefinition 转换）是否透传 systemStatus：未提供。",
+    "ConflictResolutionDialog 对不带 field 的 node_type_rule_violation 冲突能否正确渲染和提供解决选项：只看到 Label 映射。",
+    "尺寸上限的反向断言（如 10001 被拒）不在本批增量中，假定由既有测试覆盖，未核实。",
+    "权限检查（canvases-merge-helpers）相对 applyDelta 的执行顺序：仅凭测试推断 403 先于 409，路由层源码未提供。"
+  ]
+}
+```

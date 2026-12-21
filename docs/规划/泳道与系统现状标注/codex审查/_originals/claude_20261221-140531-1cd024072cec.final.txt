@@ -1,0 +1,51 @@
+```json
+{
+  "verdict": "allow_with_conditions",
+  "summary": "未发现 critical/high 问题，有条件放行。\n\n已核实的逻辑：\n1. applySystemStatus 的权限与校验：基于 setNodes 中的最新节点调用 canEditNodeData，不使用过期的 __canEdit；同时拦截非法类型、非法值和重复值。清除时删除字段，节点 style 与 data.backgroundColor 保持不变，测试中的 deepEqual 覆盖了这一点。\n2. CustomNode 着色只改渲染：判断和数据节点用 SVG 的 fill、stroke、strokeDasharray；流程和子流程用 CSS 变量加 !important 覆盖内联底色和边框。清除后 statusColors 为 undefined，回落到原色。\n3. 计数：countSystemStatus 排除废弃节点和非业务类型，计入 hidden 子节点；无有效标注时返回 null，图例隐藏。\n4. 保存：convertNodesToStorage 按类型丢弃残留标注，有回归测试。\n5. 子流程：删除 filterElements 后，processedNodes/processedEdges 为完整集合。showSubflows 原先恒为 false，这一改动修复了子流程及其连线被排除的问题；tsc 通过，说明已无残余引用。\n6. 面板读取最新状态：currentNode 按 id 从 allNodes 读取，撤销/重做后能显示当前值。\n\n放行条件：处理 R1 中更新器副作用的风险，补充 R3 中 hook 分支的关键断言，并确认未验证项中的“完整 data 补丁被整体丢弃”风险不成立。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "medium",
+      "location": "src/hooks/useFlowHandlers.ts:约423-431（systemStatus 分支）",
+      "evidence": "setNodes((current) => { const next = applySystemStatus(...); ... saveHistory(next, edges); triggerAutoSave(next, edges); return next; })",
+      "problem": "saveHistory 和 triggerAutoSave 是写在 setState 更新器里的副作用。React 要求更新器为纯函数：StrictMode 开发模式下更新器会被调用两次，一次点击会压入两条历史，需要撤销两次；并发渲染重放更新时也可能重复执行。此外，edges 取自闭包，若同一批次内连线已变化，会把旧连线写入历史和自动保存，造成连线回退的风险。",
+      "suggestion": "最小修复：通过 nodesRef 或 getNodes() 读取最新节点，在更新器外调用 applySystemStatus。结果不变则直接返回；否则依次执行 setNodes(next)、saveHistory、triggerAutoSave，连线也通过 getEdges() 读取最新值。若既有分支沿用同一模式，至少确认项目未启用 StrictMode，并补充“只写一条历史”的断言。"
+    },
+    {
+      "id": "R2",
+      "severity": "low",
+      "location": "src/components/NodeDetailPanel/NodePropertiesPanel.tsx:约266-281；styles.css .system-status-options label:has(input:disabled)",
+      "evidence": "<input type=\"radio\" ... onChange={() => onNodeChange(...)} /> 没有 disabled 属性，CSS 却为 :disabled 写了 not-allowed 样式",
+      "problem": "无权限的用户（非作者、非管理员，或画布只读）仍可点击单选项。点击后被 applySystemStatus 静默拒绝，受控的 checked 弹回原值，没有任何反馈。除非父层用 fieldset disabled 包裹（材料未体现），否则这条 CSS 是死代码。",
+      "suggestion": "给单选项加 disabled={!canEditNodeData(currentNode.data, user, canvasWritable)}，复用同一权限判断；或者确认父层已有禁用包裹。"
+    },
+    {
+      "id": "R3",
+      "severity": "low",
+      "location": "src/utils/systemStatus.test.ts / 缺少 useFlowHandlers 测试",
+      "evidence": "测试只覆盖纯函数 applySystemStatus 和 countSystemStatus；hook 中的 'systemStatus' in dataUpdates 分支、updatedStyle 拦截以及 saveHistory/triggerAutoSave 调用都没有断言",
+      "problem": "实际写入路径缺少关键断言，包括：组合补丁被拒绝；拒绝或无变化时不产生历史、不触发保存；成功时只写一条历史和一次自动保存。重构时容易出现回归而不被发现。",
+      "suggestion": "为该分支补充最小单测：mock setNodes、saveHistory、triggerAutoSave，分别断言上述三种场景下的调用次数。"
+    },
+    {
+      "id": "R4",
+      "severity": "low",
+      "location": "src/utils/systemStatus.ts countSystemStatus；src/hooks/convertNodesToStorage.ts:186",
+      "evidence": "counts[data.systemStatus ?? 'unmarked']++；保存时只按类型过滤，不校验取值",
+      "problem": "如果旧数据或外部导入带有非法的 systemStatus 值（如 'bad'），且加载层没有清洗，会出现以下后果：该节点不计入任一类，counts 对象多出一个 NaN 键，“四项之和等于母集”的约束被破坏；该非法值还会原样回存。CustomNode 对非法值能安全回落，所以只影响计数和数据清洁。",
+      "suggestion": "在 countSystemStatus 中把非法值归入 unmarked，例如 const s = data.systemStatus in SYSTEM_STATUS_COLORS ? data.systemStatus : 'unmarked'；保存时同样只透传合法值。或者确认 storageNodeToFlowNode 已经做了清洗。"
+    }
+  ],
+  "unverified_checks": [
+    "其他编辑入口（名称、描述、样式页签、画布内联编辑等）是否以 { ...selectedElement.data, xxx } 的方式提交完整 data。若是，已标注节点的 data 会包含 systemStatus 键，触发 'systemStatus' in dataUpdates 且键数不为 1，整次编辑被静默丢弃，属于高风险回归。材料未提供这些调用点，需重点确认。",
+    "allNodes 是否为 FlowCanvas 中的实时受控 nodes。若来自页面层经 onDataChange 或防抖保存回填的数据，单选项会出现滞后。",
+    "styles.css 中把 .node-subprocess 并入 .node-process 基础规则后，未标注的子流程节点外观是否与改动前一致（层叠顺序、原有渐变）。这关系到“清除后恢复原色”是否成立，未提供完整 CSS。",
+    "是否存在 .node-decision .diamond-shape svg polygon 的非 hover 描边 CSS 规则。若存在，会覆盖 SVG 的 stroke 属性，导致判断节点的状态边框不生效，但数据节点已做了相应排除。",
+    "canEditNodeData 对“本地新建节点”的判定，以及与服务端独立检查的一致性。未提供源码。",
+    "storageNodeToFlowNode 是否校验 systemStatus 的取值。",
+    "移除子流程过滤后，旧图首次加载会显示此前一直被隐藏的子流程节点和连线。这是预期修复，但需确认用户已知晓；历史上若有保存基于过滤后的集合，已丢失的数据无法通过本改动恢复。",
+    "项目是否启用 React StrictMode（影响 R1 在开发环境的表现）。",
+    "未执行任何测试、tsc 或浏览器验证；714 项测试通过及浏览器测试结果均为材料自述。"
+  ]
+}
+```

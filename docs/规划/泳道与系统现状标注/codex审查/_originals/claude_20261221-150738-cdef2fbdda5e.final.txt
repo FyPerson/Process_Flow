@@ -1,0 +1,26 @@
+```json
+{
+  "verdict": "allow_with_conditions",
+  "summary": "限定范围内未发现可复现的高危逻辑错误、数据丢失或权限回归，可附条件放行。已核实以下几点。(1) 导出尺寸：按 laneExportFrame 公式手算两条用例。第一例 w=2400、h=3680，加 24 留白后为 2448×3728。最长边约束 5400/3728≈1.45，像素约束 √(24e6/9126144)/1.5≈1.08，因此 scale=1，乘 1.5 后为 3672×5592，与浏览器实测一致。平移量为 (24+120, 24+90)=(144,114)，与断言一致。第二例 scale≈0.0769，结果 2311×4618，三项断言都成立。(2) 坐标与变换：变换先平移再缩放，点 p 映射为 scale·(margin−left+p)，首尾留白对称。viewport 的 transform-origin 为 0 0，其 getBoundingClientRect 左上角即流坐标原点，用 (rect−origin)/zoom 还原流坐标的方法成立，且不改动 DOM 或原坐标。只要有一侧超出宿主就走新路径，否则保持旧行为。DOM 中没有元素时边界为 ±Infinity，也会回落到旧行为，不会误报错。(3) 重复布局：getLayoutedNodes 在位置和两侧连接方向都不变时返回原数组。onLayout 的 setNodes 因而不改变 nodes，useLayoutEffect 中 planned.before===nodes 成立，不写历史。切换为 LR 仍会返回新数组。(4) 权限往返：非作者切页的往返用例对泳道和文本框都断言了 creator_id、__localNew=false、__canEdit=false、draggable=false，并检查空样式键不被补写。(5) 依赖调整：useMemo 去掉 activeSheetId 后，activeSheet 会随它同步变化，不构成遗漏。TextNode 去掉未使用的 style，类型检查可兜底。剩余一项低危问题是测试断言比实现宽松，另有若干因缺少上下文无法确认的点，列在未验证项中。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "low",
+      "location": "src/utils/export-image.test.ts:新增『超大画布等比缩放』用例；src/utils/export-image.ts:laneExportFrame/lanePngOptions",
+      "evidence": "实现把最长边限制为 8100/ratio、总像素限制为 24000000，测试却断言 frame.height*1.5<=8192、总像素<=24100000。lanePngOptions 未导出，单测只覆盖纯函数 laneExportFrame。",
+      "problem": "断言阈值比实现宽松。以后若有人放宽上限（例如改为 8192 或去掉像素上限的 Math.ceil 余量），单测仍会通过。DOM 边界换算（origin、zoom、可见性过滤）没有单元级断言，只能依赖独立浏览器脚本发现回归。",
+      "suggestion": "把断言收紧到与实现一致的常量，或将 8100 和 24e6 提为导出常量后在测试中引用。如需单测保护 DOM 换算，可把 rect 换算提成纯函数，补一条 zoom≠1、origin 有偏移的用例。"
+    }
+  ],
+  "unverified_checks": [
+    "未提供 wrappedOnNodesChange 函数体，无法确认移除 edges 依赖后函数体已不再引用 edges。若仍有引用，会形成陈旧闭包，删除节点时的连线处理可能出错。建议用 react-hooks/exhaustive-deps lint 结果佐证；简报只提到类型检查和构建。",
+    "未提供 onLayout 的 useCallback 依赖数组（片段被截断）。若依赖中缺少 nodes，markPlanned({ before: nodes }) 会拿到陈旧的 nodes，重复布局仍可能写入历史。",
+    "未提供 exportCanvasAsPng 中 beforeCapture 的调用位置，以及 toPng 调用中 pixelRatio 之后的其余选项。若后续选项再次传入 width/height/style，会覆盖泳道导出参数；目前只能依据浏览器实测尺寸间接推断未被覆盖。",
+    "未确认 FlowCanvas 是否启用 onlyRenderVisibleElements。若启用，视口外的节点不在 DOM 中，边界计算和截图都会缺失这些内容。",
+    "未核实 html-to-image 的具体版本对 width/height/style 选项的处理方式，结论依据浏览器实测结果。",
+    "无泳道的长图在 minZoom 限制下仍可能截断。这是简报明确限定的范围，不作为本轮缺陷。",
+    "手册中『审批』与类型 data 的对应关系、Shift 框选不选中泳道、自动布局不移动泳道等描述，缺少对应的 UI 和 canLayoutNodes 代码，无法静态核对。",
+    "未实际运行任何测试、类型检查或浏览器脚本，799/799 通过及像素统计结果均引自简报。"
+  ]
+}
+```

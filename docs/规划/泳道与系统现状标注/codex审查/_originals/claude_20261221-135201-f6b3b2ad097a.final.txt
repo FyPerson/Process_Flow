@@ -1,0 +1,16 @@
+```json
+{"verdict":"allow_with_conditions","summary":"本次只审三处遗留改动，未发现 critical/high 级问题，结论为有条件放行，需补两项低级问题。已核实的逻辑及理由如下。① 写回时复核最新节点权限：applyTextResize 在 setNodes 的函数式回调里，基于最新 nodes 重新查找目标；同时校验 type==='text'、最新 data.readOnly、__canEdit===false 和 canEditNodeData。因此 React Flow 异步合并时，节点被他人接管、改为只读或被替换类型，都会原样返回同一引用，不会用渲染时的权限快照越权写入。user 与 guest 取自当次渲染的 useAuth，NodeResizer 每次渲染都拿到新的回调，不存在跨渲染的陈旧闭包。② 尺寸上限：NodeResizer 的 maxWidth/maxHeight 先钳制，纯函数再拒绝超过 10000 的值，两层一致；超限时不写入，等于保留旧尺寸，不会丢数据。③ 双向提交测试：逆序用例让 ADMIN 先改名、ALICE 后改或清字段，两次都基于 baseVersion 1。用例断言 merged、name 保留、字段值与键是否存在、其他字段不变，补齐了反向顺序覆盖。④ 序列化前键缺失：断言改在 clone 之前的 raw 对象上用 Object.hasOwn 检查，能捕获被 JSON 克隆掩盖的「值为 undefined 的键」，比原先只查 out 更严格。",
+"issues":[
+{"id":"R1","severity":"low","location":"src/components/TextNode/index.tsx:73-77 与 :120-121；applyTextResize.ts 权限判定","evidence":"控制柄可见性取 canEdit = !readOnly && __canEdit !== false（注释称「__canEdit 为 undefined 默认放行」）。写回则额外要求 canEditNodeData，即必须是管理员、作者或 __localNew。","problem":"若某个文本节点的 __canEdit 未派生（undefined），且当前用户不是作者，控制柄会显示，拖动却被静默丢弃，表现为可拖但松手不生效。该情形不构成越权，只是可见性与写入的判定口径不一致。","suggestion":"可见性改用同一判定：selected && canEdit && canEditNodeData(nodeData, user, !guest && !readOnly)。或者确认加载链路总会派生 __canEdit，并补一条断言。"},
+{"id":"R2","severity":"low","location":"src/components/TextNode/applyTextResize.test.ts 新增用例；src/components/TextNode/applyTextResize.ts","evidence":"新用例只覆盖拒绝路径（他人节点、readOnly、__canEdit=false、user=null、10001、类型被替换）。正向用例只用 ALICE 本人节点。","problem":"放行分支缺少关键断言：管理员编辑他人节点、__localNew 节点、边界值恰为 10000。若有人误改 canEditNodeData 的调用参数或把上限比较写成 >=，现有测试发现不了。","suggestion":"补三条正向断言：ADMIN 改 creator_id=99 的节点会生效；{__localNew:true, creator_id:99} 对 ALICE 生效；10000×10000 生效。"},
+{"id":"R3","severity":"low","location":"src/components/TextNode/index.tsx:111 注释；applyTextResize.ts 头部","evidence":"handleResize 的注释写「保存链路读 style，见 applyTextResize.ts 注释」，但本次 diff 删除了 applyTextResize.ts 头部的背景与语义说明（H1 背景、原样返回约定）。","problem":"注释引用已失效，后续维护者看不到「为何必须写 style」以及「原样返回同一引用」的契约。","suggestion":"在 applyTextResize.ts 恢复精简的语义说明（写 style 的原因、各类拒绝条件、返回同一引用），或者删掉 index.tsx 里的引用。"}
+],
+"unverified_checks":[
+"未执行任何测试或类型检查；664/664 全量测试与三端类型检查通过只是材料声明。",
+"useAuth().readOnly 的含义未见源码：它只表示游客，还是也涵盖归档或非 owner 私有画布？若只表示游客，画布只读完全依赖节点 data.readOnly 的注入，需确认注入链路可靠。canEditNode 注释建议 canvasWritable 同时检查 status==='authenticated'，此处未检查，需确认 user 非空即等价于已认证。",
+"未见 loaded() 夹具：未确认 n_text1 的 creator_id 等于 ALICE.id、type 为 'text'。正向用例成立依赖于此。",
+"未见 FIELD_CASES：未确认每个字段的 base 都有定义。若某字段 base 为 undefined，「清除」用例就退化为空操作。",
+"未见 roundtrip 测试中 clone 的实现（JSON 还是 structuredClone），无法判断 out 侧断言的独立价值。",
+"NodeResizer 拖动左/上边时会产生 position 变更，该变更由 onNodesChange 的权限过滤处理，未在本批材料中复核。旧连线的浏览器复测未进行。"
+]}
+```

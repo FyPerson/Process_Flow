@@ -1,0 +1,41 @@
+```json
+{
+  "verdict": "allow_with_conditions",
+  "summary": "静态复审结论：未发现 critical 或 high 问题，有 2 项中风险和 1 项低风险，附条件放行。逐项核实如下。\n①键盘：入口在 handleKeyDown 开头统一排除 IME、已被处理的事件，以及 input/textarea/select/.nokey/[role=textbox]/contentEditable 及其祖先。所有快捷键（含删除分支）都在这一判断之后，因此文本框内的退格和 Delete 不会触发全局删除。这与提供的 Playwright 节选一致。\n②历史：只有 onNodesChange 中 lane 的 resizing:false，以及 updateNode 中的 systemStatus 和泳道编辑会写入 pendingEditId。layout effect 每次都会消费该值，撤销或重做时直接清空；key 含 loadRevision，加载时会重挂载并重置各 ref。主路径成立，但被拒绝的更新会残留意图（R1）。\n③泳道：updateLane 用 hasOwnProperty 区分“未改色”与“恢复默认”，恢复默认时显式写入 #f8fafc；lanePaint 收紧了 hex 长度并在浏览器中叠加 CSS.supports。onNodeDragStart 改为依赖 dragHandle，onSelectionDragStart 复用 onNodeDragStop 清除 draggedLane。在先 NodeDragStart、后 SelectionDragStart 的顺序前提下，逻辑自洽。\n④权限：新增测试显示“缺少 creator_id 即视为 __localNew”，可能误放行服务端旧数据（R2）。冲突弹窗的显示字段与所述约定不一致（R3）。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "medium",
+      "location": "src/hooks/useFlowHandlers.ts:460-468（updateNode 写 pendingEditId）及 84-96（useLayoutEffect）",
+      "evidence": "执行 setNodes 前无条件写入 pendingEditId.current = nodeId。updateLane 和 applySystemStatus 在无权限、值未变或非法色值时会返回原数组（测试断言 `=== nodes`）。effect 的依赖是 [nodes, edges, ...]，nodes 引用不变时不会执行，pendingEditId 也就不会被清空。",
+      "problem": "用户提交同名、同色或被拒绝的修改后，残留的 editId 会留到下一次 nodes 变化。如果下一次变化来自非本地编辑意图（例如测试中提到的“外部替换”，或其它路径修改了同一节点的名称、底色、状态），就会被误记为一条历史，导致撤销步数错位。",
+      "suggestion": "最小修复：在 updater 内判断结果，`setNodes(cur => { const next = updateLane(...); if (next === cur) pendingEditId.current = null; return next; })`。或者把意图记成 `{ id, base: nodesRef }`，effect 中只在 `before === base` 时接受。同时补一个单测：先提交同值修改，再做一次外部替换，断言不写历史。"
+    },
+    {
+      "id": "R2",
+      "severity": "medium",
+      "location": "src/pages/BusinessFlowVisualization/laneRoundtrip.test.ts:新增用例“未持久化的本地泳道切页后仍可编辑”",
+      "evidence": "输入仅为 `{ ...saved, creator_id: undefined, creator_username: undefined }`，选项只有 user、canvasWritable、readOnly，断言 `__localNew === true`、`__canEdit === true`。从中看不到其它“本地未持久化”的标记。",
+      "problem": "如果 storageNodeToFlowNode 仅凭缺少 creator_id 判定本地新建，那么服务端加载的无作者旧图节点会对任意登录用户显示为可编辑、可拖动。这违背“管理员或作者或本地新建”的默认权限。服务端会拒绝保存，但用户的本地编辑会在保存冲突时丢失。测试只用了 author，没有覆盖非作者用户。",
+      "suggestion": "确认无作者节点能否来自服务端。若能，应以显式的本地标记（如 __localNew 或未入库 ID 集合）区分。补充断言：服务端加载的无作者节点对非管理员用户 `__canEdit === false` 且 `draggable === false`；同时补充本地新建节点对 other 用户的预期。"
+    },
+    {
+      "id": "R3",
+      "severity": "low",
+      "location": "src/components/ConflictResolutionDialog/index.tsx:145-169",
+      "evidence": "列表项除 targetId 和 message 外，还渲染了类型标签、`工作表 {c.sheetId}` 和 `字段: {c.field}`。",
+      "problem": "与 brief 所述“弹窗只显示 ID 与消息”不一致。可能是约定描述有误，也可能是未按约定实现。",
+      "suggestion": "确认约定。若以“仅 ID 与消息”为准，删除 type、sheetId、field 的渲染，但保留数据中的四个字段。"
+    }
+  ],
+  "unverified_checks": [
+    "未见泳道节点的 dragHandle 配置（如 storageNodeToFlowNode 或 lane 构造处），无法静态确认“按下时已限制标题”。若缺少该配置，onNodeDragStart 会在泳道任意区域起拖时生效。",
+    "React Flow 12.9.3 在 NodesSelection 拖拽中先调用 onNodeDragStart、后调用 onSelectionDragStart 的顺序未经源码核实。另外，draggedLane 为 null 时 onNodesChange 对泳道位置变化的过滤逻辑（约 100-135 行）未提供。",
+    "脚本节选只覆盖 Ctrl 混选后从步骤和从标题拖动的场景，没有覆盖框选后拖动 NodesSelection 矩形。",
+    "色板“恢复默认”是否以 `{ background: undefined }`（键存在）调用 updateNode 未提供。旧图原本无 background 时，恢复默认会新增 #f8fafc 并写入一条历史，需确认这是否符合预期。",
+    "`hasPaint ? style.background` 在当前 TS 版本下能否完成别名收窄，未做编译检查。",
+    "409 四字段的服务端结构，以及消息是否明确标示连线或节点，未提供。",
+    "未执行任何测试或浏览器验证；brief 所述三端、刷新、切色及撤重做的验证结果仅为材料陈述。"
+  ]
+}
+```

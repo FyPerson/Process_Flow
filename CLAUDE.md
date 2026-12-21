@@ -34,7 +34,7 @@
 npm run dev              # api + vite 双进程并发，端口 5173
 
 # 验证（npm test 已串好 lint:ids → typecheck:test → 单测）
-npm test                 # 478 测试 + lint:ids + check:invariants + check:conflict-guards + 测试 type-check
+npm test                 # 全量测试 + lint:ids + check:invariants + check:conflict-guards + 测试 type-check
 npx tsc --noEmit -p tsconfig.client.json   # 前端类型检查（必须显式 -p）
 npx tsc --noEmit -p tsconfig.server.json   # 服务端类型检查
 npx tsc --noEmit -p tsconfig.test.json     # 测试类型检查
@@ -73,7 +73,7 @@ powershell -File scripts/deploy.ps1        # 主 PowerShell 跑（不能在 hook
 | **CLAUDE.md（本文件）** | Claude / Codex | 项目约定 + 红线 + 命令速查 |
 | [docs/规划/多人协作-方案.md](docs/规划/多人协作-方案.md) | 阶段决策 | 多人协作主方案（阶段 0-6 实施计划） |
 | [docs/规划/游客草稿能力/方案.md](docs/规划/游客草稿能力/方案.md) | 阶段决策 | 游客草稿能力方案 v0.1（已立项 / 待排期，嵌套式归档首例） |
-| [docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md](docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md) | 阶段决策 | 泳道（`lane` 节点类型）+ 系统现状标注（`systemStatus` 字段）方案 v0.4（2026-12-18 立项 / codex 四轮审 high 6→3→1→0，04 四审「允许开工」/ 01～04 审查意见用户已拍板「全按」/ **⏸ 等点名开工**，从 S0 起 / 顺利路径 3.9 天 + 机动 0.5–1 天）。含前置修复 S0：**文本框格式三字段不落库 + 刷新后渲染成普通框两个既有缺陷**（2026-12-18 本地实证） |
+| [泳道与系统现状标注](docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md) | 阶段决策 | v0.4 加 12-21 导入字段保留约定。见[任务记录](docs/规划/泳道与系统现状标注/任务_泳道与系统现状标注_20261218.md)和[审查档案](docs/规划/泳道与系统现状标注/codex审查/)。 |
 | [docs/规划/技术债务登记.md](docs/规划/技术债务登记.md) | 债务台账 | 主动归档 / 已偿还 / 未结项 |
 | [docs/规划/codex审查记录/阶段X/PXX/](docs/规划/codex审查记录/) | 历史归档 | 每阶段 codex 审查链 + 99-收尾（2026-05-13 起新功能改用嵌套式归档，详见该目录 README） |
 | [.claude/skills/deploy/SKILL.md](.claude/skills/deploy/SKILL.md) | Claude | /deploy 流程定义 |
@@ -83,6 +83,15 @@ powershell -File scripts/deploy.ps1        # 主 PowerShell 跑（不能在 hook
 | [内部凭据.md](内部凭据.md) | 本机持久化 | gitignore 不入仓库 |
 
 ## 当前阶段
+
+**v1.21.0 泳道与系统现状标注，2026-12-21 本地候选。** 分支 `feat/lane-system-status`。执行停在部署前，合入、推送、部署和画布导入均未自动授权。审查记录及实际停点以任务 §7 和 §11 为准。
+
+- 竖向泳道只从标题拖动，归属按绝对中心实时计算。原图附加字段只保留，不在面板中编辑。子流程与其连线完整加载。
+- 系统现状有三种值，缺键是未标注。样式按状态显示，清除后恢复原色。图例不进 PNG。
+- 本机浏览器回归用 `python -B -X utf8 tmp-test/lanes-20261221/run.py`。使用临时数据与无头浏览器。外审按当前用户授权，2026-12-21 这一段使用 Claude 和 Gemini 双审。
+- 部署须另获用户放行。前后端需要同时更新，先提醒团队保存、关掉旧页面，完成后重新打开，避免旧客户端抹掉新增字段。
+
+### 过往版本记录
 
 阶段 5 合并算法 4 天 MVP —— **Day 1 + Day 2 + Day 3 + Day 4 完工 / 4/4 全闭环**（截至 2026-05-08）：
 - **Day 1**（v1.12.0，2026-05-06）：类型/框架/saveCanvas 入口三分支改造 + schema parentId 真校验 + 旧数据审计脚本。codex 7 轮审 final 0 high + 0 medium，单测 282→293
