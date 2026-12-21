@@ -9,6 +9,8 @@
 import type { Node } from '@xyflow/react';
 import type { FlowDefinition, FlowNodeData } from '../../types/flow';
 import type { UserPublic } from '../../auth/api';
+import { validSystemStatus, supportsSystemStatus } from '../../utils/systemStatus';
+import { lanePaint, pickLaneExtras, withLaneRuntime } from '../../hooks/laneRuntime';
 import { canEditNodeData } from '../../auth/canEditNode';
 import { pickTextStyleFields } from '../../utils/textStyleFields';
 import { buildNodeStyleWithPersistedSize } from './buildNodeStyleWithPersistedSize';
@@ -47,6 +49,24 @@ export function storageNodeToFlowNode(
     user,
     canvasWritable,
   );
+
+  if (node.type === 'lane') {
+    // 服务端导入或加载均有作者。跨页签的未保存新节点还没有 creator_id。
+    const background = lanePaint(node.style?.background);
+    return withLaneRuntime({
+      id: node.id, type: 'lane', position: node.position, hidden: node.hidden,
+      width: node.size.width, height: node.size.height,
+      style: typeof background === 'string' ? { background } : {},
+      data: {
+        id: node.id, name: node.name, type: 'lane', expandable: false,
+        creator_id: node.creator_id, creator_username: node.creator_username,
+        __localNew: typeof node.creator_id !== 'number',
+        is_deprecated: node.is_deprecated,
+        __laneExtras: pickLaneExtras(node),
+        ...pickTextStyleFields(node),
+      },
+    }, user, canvasWritable && !readOnly);
+  }
 
   // 分组节点特殊处理
   if (node.type === 'group') {
@@ -144,6 +164,7 @@ export function storageNodeToFlowNode(
 
   // 普通节点
   // #35 修法（codex spec-critique 2026-05-08 推荐方案 B / confidence=high）：
+  const status = supportsSystemStatus(node.type) ? validSystemStatus(node.systemStatus) : undefined;
   // 把持久化 size 注入 style.width/height。详见 buildNodeStyleWithPersistedSize.ts 注释。
   // 与 group 节点已有的 size 注入对称。
   return {
@@ -164,7 +185,7 @@ export function storageNodeToFlowNode(
       subType: node.subType,
       backgroundColor: node.backgroundColor,
       relatedNodeIds: node.relatedNodeIds,
-      ...(node.systemStatus !== undefined ? { systemStatus: node.systemStatus } : {}),
+      ...(status !== undefined ? { systemStatus: status } : {}),
       // 注入 readOnly 让 CustomNode 自己感知（用于 NodeResizer / 双击改名）
       readOnly,
       // P3D-1：节点元信息透传（canEditNodeData 据 creator_id 判定可编辑）

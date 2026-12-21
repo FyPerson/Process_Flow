@@ -1,0 +1,70 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { UserPublic } from '../../auth/api.ts';
+import { storageNodeToFlowNode, type LoadedStorageNode } from './storageNodeToFlowNode.ts';
+import { convertNodesToStorage } from '../../hooks/convertNodesToStorage.ts';
+
+const author = { id: 2, username: 'owner', role: 'user' } as UserPublic;
+const other = { ...author, id: 3 };
+const saved: LoadedStorageNode = {
+  id: 'n_lane', type: 'lane', name: '测试泳道',
+  size: { width: 320.5, height: 680 }, position: { x: -120, y: 30 },
+  expandable: false, hidden: true, creator_id: 2, creator_username: 'owner',
+  style: { background: '#ecfdf5' }, is_deprecated: false,
+  textColor: '', textFontFamily: 'kaiti', textFontSize: 18,
+};
+
+describe('泳道存取契约', () => {
+  for (const [user, writable, editable] of [
+    [author, true, true], [other, true, false], [author, false, false], [null, false, false],
+  ] as const) {
+    it(`加载及切回页签 user=${user?.id} writable=${writable}`, () => {
+      let source = saved;
+      for (let i = 0; i < 2; i++) {
+        const n = storageNodeToFlowNode(source, { user, canvasWritable: writable, readOnly: !writable });
+        assert.equal(n.type, 'lane');
+        assert.equal(n.data.type, 'lane');
+        assert.equal(n.data.creator_id, 2);
+        assert.equal(n.data.__localNew, false);
+        assert.equal(n.data.__canEdit, editable);
+        assert.equal(n.data.readOnly, !writable);
+        assert.equal(n.draggable, editable);
+        assert.equal(n.connectable, false);
+        assert.equal(n.dragHandle, '.lane-node__title');
+        assert.equal(n.zIndex, -2000);
+        assert.equal(n.hidden, true);
+        n.measured = { width: 320, height: 680 };
+        n.style = { ...n.style, pointerEvents: 'none', zIndex: -2000 };
+        source = JSON.parse(JSON.stringify(convertNodesToStorage([n])[0]));
+        assert.deepEqual(source, saved);
+      }
+    });
+  }
+
+  it('尺寸写回，原图未配置底色时不写入默认值，运行时属性与不兼容字段不入库', () => {
+    const input = { ...saved, style: undefined };
+    const n = storageNodeToFlowNode(input, { user: author, canvasWritable: true, readOnly: false });
+    n.width = 540;
+    n.height = 800;
+    n.data.systemStatus = 'trace';
+    n.parentId = 'g_not_allowed';
+    const [out] = convertNodesToStorage([n]);
+    assert.deepEqual(out.size, { width: 540, height: 800 });
+    for (const key of ['style', 'parentId', 'systemStatus', 'zIndex', 'dragHandle', '__canEdit']) {
+      assert.equal(Object.hasOwn(out, key), false);
+    }
+  });
+});
+
+it('外部样式、描述及其它可选属性只随原图往返，不干扰运行时或编辑', () => {
+  for (const style of [{}, { background: 'url(invalid)', zIndex: 888, width: 999, pointerEvents: 'all' }]) {
+    const input = { ...saved, style, description: '备注', color: '#fff', relatedNodeIds: ['n2'] } as LoadedStorageNode;
+    const n = storageNodeToFlowNode(input, { user: author, canvasWritable: true, readOnly: false });
+    assert.deepEqual(n.style, {});
+    assert.equal(n.zIndex, -2000);
+    assert.equal(n.data.description, undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(convertNodesToStorage([n])[0])), input);
+    n.style = { background: '#123456' };
+    assert.deepEqual(convertNodesToStorage([n])[0].style, { ...style, background: '#123456' });
+  }
+});

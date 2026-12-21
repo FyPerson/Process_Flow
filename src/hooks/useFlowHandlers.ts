@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef, useLayoutEffect } from 'react';
 import {
     Node,
     Edge,
@@ -6,6 +6,7 @@ import {
     NodeChange,
     EdgeChange,
     NodeMouseHandler,
+    type OnNodeDrag,
     addEdge,
     MarkerType,
     OnNodesChange,
@@ -16,6 +17,7 @@ import { FlowNodeData } from '../types/flow';
 import type { UserPublic } from '../auth/api';
 import { newEdgeId } from '../utils/ids';
 import { applySystemStatus } from '../utils/systemStatus';
+import { clearBoxSelectedLanes, hasCommittedEdit, updateLane } from './laneInteractions';
 import {
     canApplyNodeUpdate,
     canDeleteNodeData,
@@ -80,6 +82,25 @@ export function useFlowHandlers({
     // BFV 派生 readOnly = !canvasWritable（src/pages/BusinessFlowVisualization/index.tsx 算的单一口径）
     // 这里反推回来供 canEditNodeData 用 —— 不要让此处再独立计算 canvasWritable，否则破坏单一口径。
     const canvasWritable = !readOnly;
+    // 使用同一次渲染提交的节点和连线。自动保存由 FlowCanvas 的 onDataChange 处理。
+    const previousNodes = useRef(nodes);
+    useLayoutEffect(() => {
+        const before = previousNodes.current;
+        previousNodes.current = nodes;
+        if (!isUndoRedoRef.current && hasCommittedEdit(before, nodes)) saveHistory(nodes, edges);
+    }, [nodes, edges, saveHistory, isUndoRedoRef]);
+
+    // Ctrl 混选时，React Flow 会同时上报所有选中节点的位移。
+    // 只有从标题起拖才移动该条泳道，也不让它带走上层节点。
+    const draggedLane = useRef<string | null>(null);
+    const onNodeDragStart = useCallback<OnNodeDrag<Node<FlowNodeData>>>((event, node) => {
+        draggedLane.current = node?.type === 'lane' && event.target instanceof Element &&
+            event.target.closest('.lane-node__title') ? node.id : null;
+    }, []);
+    const onNodeDragStop = useCallback(() => { draggedLane.current = null; }, []);
+    const isBoxSelecting = useRef(false);
+    const onSelectionStart = useCallback(() => { isBoxSelecting.current = true; }, []);
+    const onSelectionEnd = useCallback(() => { isBoxSelecting.current = false; }, []);
 
     // 包装 onNodesChange 以检测删除和位置变化操作
     const wrappedOnNodesChange = useCallback(
@@ -87,8 +108,13 @@ export function useFlowHandlers({
             // P3D-2 step 3 codex 二审必修 4：用 filterNodeChangesByPermission helper 过滤 changes
             // helper 已包含 fail-closed 逻辑：!canvasWritable 时 mutating change（position/
             // dimensions/remove）也会被过滤，避免外部异常 change 穿透中心层
+            const movement = changes.filter(c => {
+                if (c.type !== 'position' || c.dragging === undefined) return true;
+                if (draggedLane.current !== null) return c.id === draggedLane.current;
+                return !nodes.some(n => n.id === c.id && n.type === 'lane');
+            });
             const filteredChanges = filterNodeChangesByPermission(
-                changes,
+                isBoxSelecting.current ? clearBoxSelectedLanes(movement, nodes) : movement,
                 nodes,
                 user,
                 canvasWritable,
@@ -173,7 +199,7 @@ export function useFlowHandlers({
                 triggerAutoSave();
             }, 0);
         },
-        [onNodesChange, setNodes, setEdges, saveHistory, triggerAutoSave, isUndoRedoRef, isDraggingRef, dragHistoryTimerRef, setSelectedElement, setShowPanel, nodes, user, canvasWritable, canvasVisibility, onForbiddenRemove],
+        [onNodesChange, setNodes, setEdges, saveHistory, triggerAutoSave, isUndoRedoRef, isDraggingRef, dragHistoryTimerRef, setSelectedElement, setShowPanel, nodes, edges, user, canvasWritable, canvasVisibility, onForbiddenRemove],
     );
 
     // 包装 onEdgesChange 以检测删除操作
@@ -258,7 +284,8 @@ export function useFlowHandlers({
 
     // 节点点击处理
     const onNodeClick: NodeMouseHandler<Node<FlowNodeData>> = useCallback(
-        (_event, node) => {
+        (event, node) => {
+            if (node.type === 'lane' && !(event.target as Element).closest('.lane-node__title')) return;
             const nodeData = node.data;
             // v1.20.3：canSelect 改为"按 node.type 白名单"，不再依赖 nodeData.expandable
             // 原因：历史上 expandable=true 是 UI 创建节点的隐式约定，但 API 创建 / 老数据 /
@@ -268,7 +295,7 @@ export function useFlowHandlers({
             // 兼容：保留 nodeData.expandable 兜底 → 旧代码或未来新增节点 type 不在白名单
             //   但传了 expandable=true，仍能选中。
             const SELECTABLE_TYPES = new Set([
-                'process', 'decision', 'data', 'terminator', 'subprocess', 'group', 'text',
+                'process', 'decision', 'data', 'terminator', 'subprocess', 'group', 'text', 'lane',
             ]);
             const nodeType = node.type;
             const canSelect = SELECTABLE_TYPES.has(nodeType ?? '')
@@ -331,7 +358,7 @@ export function useFlowHandlers({
             const sourceNode = nodes.find((n) => n.id === connection.source);
             const targetNode = nodes.find((n) => n.id === connection.target);
 
-            if (!sourceNode || !targetNode) {
+            if (!sourceNode || !targetNode || sourceNode.type === 'lane' || targetNode.type === 'lane') {
                 return false;
             }
 
@@ -354,7 +381,7 @@ export function useFlowHandlers({
     const onConnect: OnConnect = useCallback(
         (params: Connection) => {
             if (readOnly) return;
-            if (!params.source || !params.target) {
+            if (!isValidConnection(params)) {
                 return;
             }
 
@@ -392,7 +419,7 @@ export function useFlowHandlers({
                 return newEdges;
             });
         },
-        [readOnly, setEdges, nodes, saveHistory, triggerAutoSave],
+        [readOnly, isValidConnection, setEdges, nodes, saveHistory, triggerAutoSave],
     );
 
     // 节点数据更新
@@ -422,13 +449,11 @@ export function useFlowHandlers({
             // 系统现状仅接受单独的补丁。面板按 id 从 allNodes 读取最新值，无需回写点击时的快照。
             if ('systemStatus' in dataUpdates) {
                 if (updatedStyle || Object.keys(dataUpdates).length !== 1) return;
-                setNodes((current) => {
-                    const next = applySystemStatus(current, nodeId, dataUpdates.systemStatus, user, canvasWritable);
-                    if (next === current) return current;
-                    saveHistory(next, edges);
-                    triggerAutoSave(next, edges);
-                    return next;
-                });
+                setNodes((current) => applySystemStatus(current, nodeId, dataUpdates.systemStatus, user, canvasWritable));
+                return;
+            }
+            if (targetNode.type === 'lane') {
+                setNodes((current) => updateLane(current, nodeId, dataUpdates, updatedStyle, user, canvasWritable));
                 return;
             }
             setNodes((nds) => {
@@ -532,6 +557,10 @@ export function useFlowHandlers({
 
     return {
         wrappedOnNodesChange,
+        onNodeDragStart,
+        onNodeDragStop,
+        onSelectionStart,
+        onSelectionEnd,
         wrappedOnEdgesChange,
         onNodeClick,
         onEdgeClick,

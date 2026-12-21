@@ -1,0 +1,68 @@
+/* 覆盖 React Flow 包装节点自带的行内 pointer-events: all。 */
+.react-flow__node.react-flow__node-lane {
+  pointer-events: none !important;
+  background: #f8fafc;
+  box-shadow: inset 0 0 0 1px rgba(51, 65, 85, 0.24);
+}
+
+.react-flow__node-lane.selected {
+  box-shadow: inset 0 0 0 2px #2563eb;
+}
+
+.react-flow__node-lane .react-flow__resize-control {
+  pointer-events: auto;
+  z-index: 1;
+}
+
+.react-flow__node-lane .react-flow__resize-control.handle {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.lane-node__title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 16px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(51, 65, 85, 0.18);
+  color: #1e293b;
+  font-size: 15px;
+  font-weight: 600;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.lane-node__title:hover {
+  color: #1d4ed8;
+  background: rgba(239, 246, 255, 0.95);
+}
+
+.react-flow__node-lane.draggable .lane-node__title {
+  cursor: grab;
+}
+
+.react-flow__node-lane.draggable .lane-node__title:active {
+  cursor: grabbing;
+}
+
+.lane-node__title span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lane-node__title input {
+  width: 100%;
+  min-width: 0;
+  color: #1e293b;
+  background: white;
+  border: 1px solid #2563eb;
+  border-radius: 3px;
+  font: inherit;
+  text-align: center;
+  outline-offset: 1px;
+}

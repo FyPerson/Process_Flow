@@ -160,7 +160,9 @@ export function applyDelta(
   if (violations.length > 0) {
     return {
       ok: false,
-      conflicts: violations.map((v) => ({ type: 'node_type_rule_violation', ...v })),
+      conflicts: violations.map(({ sheetId, targetId, message }) => ({
+        type: 'node_type_rule_violation', sheetId, targetId, message,
+      })),
     };
   }
 

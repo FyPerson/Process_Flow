@@ -31,6 +31,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { canWriteCanvas } from '../../auth/canWriteCanvas';
 import type { ApiError } from '../../api/canvases';
 import type { AnnotationsBundle, PendingPanelTabRequest } from '../../components/NodeDetailPanel';
+import { renderOrder } from '../../hooks/laneInteractions';
 import { storageNodeToFlowNode } from './storageNodeToFlowNode';
 import './styles.css';
 
@@ -726,18 +727,13 @@ export function BusinessFlowVisualization() {
     // 改为 CustomNode/GroupNode 通过 AnnotationBadgeContext 直接读 hook 派生（响应式）。
 
     // 转换节点
-    // S0：逐节点映射抽到 storageNodeToFlowNode.ts（group / text / custom 三路分派，
+    // S0：逐节点映射抽到 storageNodeToFlowNode.ts（lane / group / text / custom 四路分派，
     // 文本框三字段在所有分支透传；方案 §4.7 / §4.5 第 5 项）
     const flowNodes: Node<FlowNodeData>[] = activeSheet.nodes.map((node) =>
       storageNodeToFlowNode(node, { user, canvasWritable, readOnly }),
     );
 
-    // 确保分组节点在前面
-    flowNodes.sort((a, b) => {
-      if (a.type === 'group' && b.type !== 'group') return -1;
-      if (a.type !== 'group' && b.type === 'group') return 1;
-      return 0;
-    });
+    flowNodes.sort((a, b) => renderOrder(a) - renderOrder(b));
 
     // P3C 取舍 4 codex 必修 1+2：边的废弃视觉**不在这里构造**。
     // 原因：

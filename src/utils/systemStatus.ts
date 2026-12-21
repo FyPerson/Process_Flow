@@ -17,6 +17,10 @@ export const SYSTEM_STATUS_COLORS = {
   trace: gray,
 } as const;
 
+export function validSystemStatus(value: unknown): SystemStatus | undefined {
+  return value === 'present' || value === 'absent' || value === 'trace' ? value : undefined;
+}
+
 export function supportsSystemStatus(type: NodeType) {
   return type === 'process' || type === 'decision' || type === 'data' || type === 'subprocess';
 }
@@ -26,7 +30,7 @@ export function countSystemStatus(nodes: readonly Node<FlowNodeData>[]) {
   const counts = { present: 0, absent: 0, trace: 0, unmarked: 0 };
   for (const { data } of nodes) {
     if (!supportsSystemStatus(data.type) || data.is_deprecated === true) continue;
-    counts[data.systemStatus ?? 'unmarked']++;
+    counts[validSystemStatus(data.systemStatus) ?? 'unmarked']++;
   }
   return counts.present + counts.absent + counts.trace > 0 ? counts : null;
 }

@@ -15,7 +15,7 @@ import { checkNodeTypeRules, type SystemStatus } from './checkNodeTypeRules.ts';
 type Node = {
   id: string;
   name: string;
-  type: 'process' | 'group' | 'terminator' | 'decision' | 'data' | 'subprocess' | 'text';
+  type: 'process' | 'group' | 'terminator' | 'decision' | 'data' | 'subprocess' | 'text' | 'lane';
   position: { x: number; y: number };
   size: { width: number; height: number };
   expandable: boolean;
@@ -38,7 +38,7 @@ function makeNode(id: string, type: Node['type'] = 'process', overrides: Partial
   };
 }
 
-function makeProject(nodes: Node[]) {
+function makeProject(nodes: Node[], connectors: { id: string; sourceID: string; targetID: string }[] = []) {
   return {
     version: 2 as const,
     id: 'p1',
@@ -49,7 +49,7 @@ function makeProject(nodes: Node[]) {
         id: 's1',
         name: 's1',
         nodes,
-        connectors: [],
+        connectors,
       },
     ],
   };
@@ -101,6 +101,57 @@ describe('系统现状标注（S1）', () => {
       assert.equal(MultiCanvasProjectSchema.safeParse(data).success, true);
     });
   }
+});
+
+describe('泳道类型与关联约束（S3）', () => {
+  const lane = makeNode('l', 'lane', { expandable: false });
+  const node = makeNode('n');
+  const group = makeNode('g', 'group');
+  const edge = { id: 'e', sourceID: 'l', targetID: 'n' };
+
+  it('合法泳道允许历史文本样式，已清除的父节点与标注不产生违规', () => {
+    const data = makeProject([{ ...lane, textColor: '', parentId: undefined, systemStatus: undefined }]);
+    assert.deepEqual(checkNodeTypeRules(data), []);
+    const parsed = ImportCanvasRequestSchema.parse({ data });
+    assert.equal(parsed.data.sheets[0].nodes[0].type, 'lane');
+    assert.equal(parsed.data.sheets[0].nodes[0].textColor, '');
+  });
+
+  for (const [name, data, collection, id] of [
+    ['可展开', makeProject([{ ...lane, expandable: true }]), 'nodes', 'l'],
+    ['带父分组', makeProject([{ ...lane, parentId: 'g' }, group]), 'nodes', 'l'],
+    ['带标注', makeProject([{ ...lane, systemStatus: 'trace' }]), 'nodes', 'l'],
+    ['作为父节点', makeProject([{ ...node, parentId: 'l' }, lane]), 'nodes', 'n'],
+    ['作为起点', makeProject([lane, node], [edge]), 'connectors', 'e'],
+    ['作为终点', makeProject([lane, node], [{ ...edge, sourceID: 'n', targetID: 'l' }]), 'connectors', 'e'],
+  ] as const) {
+    it(`禁止泳道${name}，导入、保存与共享规则定位一致`, () => {
+      const issues = checkNodeTypeRules(data);
+      assert.equal(issues.length, 1);
+      assert.equal(issues[0].targetId, id);
+      for (const result of [
+        ImportCanvasRequestSchema.safeParse({ data }),
+        SaveCanvasRequestSchema.safeParse({ baseVersion: 1, data }),
+      ]) {
+        assert.equal(result.success, false);
+        assert.equal(result.error.issues.length, 1);
+        assert.deepEqual(result.error.issues[0].path, ['data', 'sheets', 's1', collection, id]);
+        assert.equal(result.error.issues[0].message, issues[0].message);
+      }
+    });
+  }
+
+  it('不同页签中同名 ID 分别为分组和泳道，父节点及连线只查当前页签', () => {
+    const data = makeProject([{ ...group, id: 'l' }, { ...node, parentId: 'l' }], [edge]);
+    data.sheets.push({ id: 's2', name: 's2', nodes: [lane, node], connectors: [] });
+    assert.deepEqual(checkNodeTypeRules(data), []);
+    assert.equal(MultiCanvasProjectSchema.safeParse(data).success, true);
+    data.sheets[1].connectors.push(edge);
+    assert.deepEqual(checkNodeTypeRules(data).map((v) => [v.sheetId, v.targetId]), [['s2', 'e']]);
+    const result = MultiCanvasProjectSchema.safeParse(data);
+    assert.equal(result.success, false);
+    assert.deepEqual(result.error.issues[0].path, ['sheets', 's2', 'connectors', 'e']);
+  });
 });
 
 describe('MultiCanvasProjectSchema parentId 校验（codex 六审 L2）', () => {

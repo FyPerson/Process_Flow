@@ -1,5 +1,5 @@
 // 节点类型枚举
-export type NodeType = 'terminator' | 'process' | 'decision' | 'data' | 'subprocess' | 'group' | 'text';
+export type NodeType = 'terminator' | 'process' | 'decision' | 'data' | 'subprocess' | 'group' | 'text' | 'lane';
 
 export type SystemStatus = 'present' | 'absent' | 'trace';
 

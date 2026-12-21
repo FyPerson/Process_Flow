@@ -86,7 +86,9 @@ function jsonHeader(user: UserPublic): Record<string, string> {
   };
 }
 
-type SheetNode = MultiCanvasProjectInput['sheets'][number]['nodes'][number];
+type DraftSheet = MultiCanvasProjectInput['sheets'][number];
+type SheetNode = DraftSheet['nodes'][number];
+type DraftChange = Partial<SheetNode> | ((sheet: DraftSheet) => void);
 
 /** 与 canvases.merge.test.ts seedBaseCanvas 同款：1 sheet / 2 节点 / Alice 创建 */
 function seedBaseCanvas(
@@ -161,11 +163,12 @@ function storedCanvas(id: number) {
 async function putDraft(
   fixture: ReturnType<typeof seedBaseCanvas>,
   user: UserPublic,
-  changes: Partial<SheetNode>,
+  changes: DraftChange,
   expectedStatus: number,
 ) {
   const data = structuredClone(fixture.baseData);
-  Object.assign(data.sheets[0].nodes[0], changes);
+  if (typeof changes === 'function') changes(data.sheets[0]);
+  else Object.assign(data.sheets[0].nodes[0], changes);
   const res = await fetch(`${baseUrl}/api/canvases/${fixture.canvasId}`, {
     method: 'PUT', headers: jsonHeader(user), body: JSON.stringify({ baseVersion: 1, data }),
   });
@@ -251,12 +254,65 @@ describe('PUT 系统现状与并发合并（S1）', () => {
       const body = await putDraft(f, ADMIN, reverse ? change : convert, 409);
       assert.equal(body.error, 'conflict');
       const [violation] = checkNodeTypeRules({
-        sheets: [{ id: 's1', nodes: [{ id: 'n1', ...change, ...convert }] }],
+        sheets: [{ id: 's1', nodes: [{ id: 'n1', ...change, ...convert }], connectors: [] }],
       });
       assert.equal(violation.targetId, 'n1');
       assert.deepEqual(body.conflicts, [{ type: 'node_type_rule_violation', ...violation }]);
       assert.deepEqual(storedCanvas(f.canvasId), before);
     });
+  }
+});
+
+describe('PUT 泳道类型与并发合并（S3）', () => {
+  it('直接向泳道连线返回 400，非作者修改名称、底色、位置或尺寸均返回 403', async () => {
+    const f = seedBaseCanvas({ type: 'lane' });
+    const before = storedCanvas(f.canvasId);
+    const body = await putDraft(f, ALICE, (sheet) => {
+      sheet.connectors.push({ id: 'e', sourceID: 'n1', targetID: 'n2' });
+    }, 400);
+    assert.equal(body.error, 'invalid_input');
+    for (const edit of [
+      { name: '新名称' }, { style: { background: '#fff' } },
+      { position: { x: 10, y: 0 } }, { size: { width: 400, height: 600 } },
+    ]) {
+      const denied = await putDraft(f, BOB, edit, 403);
+      assert.equal(denied.error, 'forbidden_modify_others_node');
+    }
+    assert.deepEqual(storedCanvas(f.canvasId), before);
+  });
+
+  const cases: [string, SheetNode['type'], DraftChange, string][] = [
+    ['给原分组新增子节点', 'group', (sheet) => {
+      sheet.nodes.push({ ...sheet.nodes[1], id: 'child', parentId: 'n1' });
+    }, 'child'],
+    ['加入新分组', 'process', (sheet) => {
+      sheet.nodes.push({ ...sheet.nodes[1], id: 'g', type: 'group' });
+      sheet.nodes[0].parentId = 'g';
+    }, 'n1'],
+    ['开启展开', 'process', { expandable: true }, 'n1'],
+    ['添加系统现状', 'process', { systemStatus: 'trace' }, 'n1'],
+    ['连接到原节点', 'process', (sheet) => {
+      sheet.connectors.push({ id: 'e', sourceID: 'n2', targetID: 'n1' });
+    }, 'e'],
+  ];
+  for (const [action, type, edit, targetId] of cases) {
+    for (const reverse of [false, true]) {
+      it(`改成泳道（${reverse ? '后提交' : '先提交'}）与${action}返回 409，不写入非法版本`, async () => {
+        const f = seedBaseCanvas({ type });
+        const convert = { type: 'lane' } as const;
+        await putDraft(f, ALICE, reverse ? edit : convert, 200);
+        const before = storedCanvas(f.canvasId);
+        assert.equal(before.version, 2);
+        const body = await putDraft(f, ADMIN, reverse ? convert : edit, 409);
+        assert.equal(body.error, 'conflict');
+        const message = body.conflicts?.[0]?.message;
+        assert.ok(message);
+        assert.deepEqual(body.conflicts, [{
+          type: 'node_type_rule_violation', sheetId: 's1', targetId, message,
+        }]);
+        assert.deepEqual(storedCanvas(f.canvasId), before);
+      });
+    }
   }
 });
 

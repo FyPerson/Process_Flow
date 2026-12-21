@@ -47,3 +47,12 @@ describe('系统现状保存与加载', () => {
     }
   });
 });
+
+it('未知或空的旧状态按未标注加载，回存不带非法值', () => {
+  for (const invalid of [null, '__proto__', 'unknown']) {
+    const node = storageNodeToFlowNode({ ...base, systemStatus: invalid } as LoadedStorageNode, context);
+    assert.equal(Object.hasOwn(node.data, 'systemStatus'), false);
+    Object.assign(node.data, { systemStatus: invalid });
+    assert.equal(Object.hasOwn(convertNodesToStorage([node])[0], 'systemStatus'), false);
+  }
+});

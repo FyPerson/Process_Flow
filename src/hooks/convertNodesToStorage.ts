@@ -6,7 +6,8 @@
 
 import type { Node } from '@xyflow/react';
 import type { FlowNodeData } from '../types/flow';
-import { supportsSystemStatus } from '../utils/systemStatus';
+import { supportsSystemStatus, validSystemStatus } from '../utils/systemStatus';
+import { pickLaneExtras } from './laneRuntime';
 import { pickTextStyleFields } from '../utils/textStyleFields';
 
 // 存储节点格式（用于保存）
@@ -77,6 +78,24 @@ export function safeDeepCopy<T>(obj: T, filter?: (key: string) => boolean): T {
 // 将 React Flow 节点转换为存储格式
 export function convertNodesToStorage(nodes: Node<FlowNodeData>[]): StorageNode[] {
   return nodes.map((node) => {
+    if (node.type === 'lane') {
+      // NodeResizer 写顶层尺寸。未改动时保留持久化值，不把测量取整或布局属性带入存储。
+      const background = node.style?.background;
+      const extras = pickLaneExtras(node.data.__laneExtras);
+      return {
+        ...extras,
+        id: node.id, type: 'lane', name: node.data.name, position: node.position,
+        size: {
+          width: node.width ?? node.measured?.width ?? 320,
+          height: node.height ?? node.measured?.height ?? 600,
+        },
+        ...(background !== undefined ? { style: { ...extras.style, background } } : {}),
+        expandable: false, hidden: node.hidden, is_deprecated: node.data.is_deprecated,
+        creator_id: node.data.creator_id, creator_username: node.data.creator_username,
+        ...pickTextStyleFields(node.data),
+      };
+    }
+
     if (node.type === 'group') {
       const groupData = node.data as unknown as Record<string, unknown>;
       const actualWidth =
@@ -154,6 +173,7 @@ export function convertNodesToStorage(nodes: Node<FlowNodeData>[]): StorageNode[
     }
 
     // 普通节点
+    const status = supportsSystemStatus(node.data.type) ? validSystemStatus(node.data.systemStatus) : undefined;
     return {
       id: node.id,
       name: node.data.name,
@@ -183,7 +203,7 @@ export function convertNodesToStorage(nodes: Node<FlowNodeData>[]): StorageNode[
       // P3D-1 codex 必修 3：creator_id/creator_username 反向透传（同分组节点说明）
       creator_id: node.data.creator_id as number | undefined,
       creator_username: node.data.creator_username as string | undefined,
-      ...(supportsSystemStatus(node.data.type) && node.data.systemStatus !== undefined ? { systemStatus: node.data.systemStatus } : {}),
+      ...(status !== undefined ? { systemStatus: status } : {}),
       // S0（方案 §4.9）：历史普通节点可能带文本框三字段，原样透传（编辑入口仍只在文本框）
       ...pickTextStyleFields(node.data),
     };

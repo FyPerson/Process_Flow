@@ -26,6 +26,8 @@ import { canEditNodeData, canDeleteNodeData } from '../../auth/canEditNode';
 import { CustomNode } from '../CustomNode';
 import { GroupNode } from '../GroupNode';
 import { TextNode } from '../TextNode';
+import { LaneNode } from '../LaneNode';
+import { renderOrder } from '../../hooks/laneInteractions';
 import DraggableEdge from '../DraggableEdge';
 import { NodeDetailPanel, SelectedElement, type AnnotationsBundle } from '../NodeDetailPanel';
 import { AnnotationBadgeContext } from '../NodeDetailPanel/annotationBadgeContext';
@@ -44,6 +46,7 @@ const nodeTypes = {
   custom: CustomNode,
   group: GroupNode,
   text: TextNode,
+  lane: LaneNode,
 };
 
 // 自定义边类型
@@ -333,23 +336,9 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
       return node;
     });
 
-    // 检查是否已经正确排序（分组节点在前）
-    let needsSort = false;
-    for (let i = 0; i < sanitizedNodes.length - 1; i++) {
-      // 如果发现非分组节点在分组节点之前，需要排序
-      if (sanitizedNodes[i].type !== 'group' && sanitizedNodes[i + 1].type === 'group') {
-        needsSort = true;
-        break;
-      }
-    }
-
-    // 只在需要时排序，避免创建不必要的新数组
-    if (needsSort) {
-      return sanitizedNodes.sort((a, b) => {
-        if (a.type === 'group' && b.type !== 'group') return -1;
-        if (a.type !== 'group' && b.type === 'group') return 1;
-        return 0;
-      });
+    // 加载、粘贴、撤销后保持泳道在分组前、分组在子节点前。
+    if (sanitizedNodes.some((n, i) => i > 0 && renderOrder(n) < renderOrder(sanitizedNodes[i - 1]))) {
+      return sanitizedNodes.sort((a, b) => renderOrder(a) - renderOrder(b));
     }
 
     return sanitizedNodes;
@@ -586,6 +575,10 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   // 使用 useFlowHandlers Hook
   const {
     wrappedOnNodesChange,
+    onNodeDragStart,
+    onNodeDragStop,
+    onSelectionStart,
+    onSelectionEnd,
     wrappedOnEdgesChange,
     onNodeClick,
     onEdgeClick,
@@ -792,12 +785,13 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
     );
     const undeletableEdgesCount = selectedEdges.length - deletableEdges.length;
 
-    // 全部不可删（节点+联动 edge 全被拦）→ 友好提示"用标废弃"
+    const reason = canvasVisibility === 'public'
+      ? '公共画布上已保存的节点只能由管理员删除。'
+      : '只有创建者或管理员可以删除这些节点。';
+    const suggestion = undeletableNodes.every(n => n.type === 'custom')
+      ? '如不再需要，可在详情面板中标记为已废弃。' : '';
     if (deletableNodes.length === 0 && deletableEdges.length === 0 && undeletableNodes.length > 0) {
-      // 公共画布友好文案 vs 私有画布老文案区分
-      const msg = canvasVisibility === 'public'
-        ? '公共画布上的节点只允许管理员物理删除。如不再需要，请在右侧详情面板使用"标记为已废弃"。'
-        : '选中的节点你不是创建者（仅作者或管理员可删除）。\n如需停用节点请使用详情面板的"标记废弃"按钮——废弃节点对所有用户可见但视觉上半透明。';
+      const msg = reason + suggestion;
       alert(msg);
       return;
     }
@@ -813,10 +807,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
       confirmMessage = `确定要删除选中的 ${deletableEdges.length} 条连线吗？`;
     }
     if (undeletableNodes.length > 0) {
-      const reason = canvasVisibility === 'public'
-        ? '（公共画布上仅管理员能物删，请用"标废弃"代替）'
-        : '（非作者创建，请用"标废弃"代替）';
-      confirmMessage += `\n\n${undeletableNodes.length} 个不可删除节点将被跳过 ${reason}。`;
+      confirmMessage += `\n\n${undeletableNodes.length} 个不可删除节点将被跳过。${reason}${suggestion}`;
       if (undeletableEdgesCount > 0) {
         confirmMessage += `\n${undeletableEdgesCount} 条与这些节点相连的连线也将被保留。`;
       }
@@ -924,18 +915,11 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
         return;
       }
 
-      // Backspace - 删除 (带确认；handleDelete 内部也会再次拦 readOnly)
-      if (e.key === 'Backspace') {
-        if (readOnly) { e.preventDefault(); return; }
-        const target = e.target as HTMLElement;
-        const isInputElement =
-          target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
-
-        if (!isInputElement) {
-          e.preventDefault();
-          handleDelete();
-        }
-        return;
+      // 输入框已在入口排除。两种删除键共用权限检查与二次确认。
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        if (e.isComposing || e.defaultPrevented) return;
+        e.preventDefault();
+        if (!readOnly) handleDelete();
       }
     };
 
@@ -1053,7 +1037,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
                   <span className="btn-icon">↷</span>
                   {!isSidebarCollapsed && <span className="btn-text">重做</span>}
                 </button>
-                <button className="control-btn" onClick={handleDelete} title="删除选中元素 (Backspace)；非作者节点会被跳过，请用详情面板的标记废弃按钮">
+                <button className="control-btn" onClick={handleDelete} title="删除选中元素 (Delete / Backspace)，无删除权限的节点会被跳过">
                   <span className="btn-icon">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                       <path d="M3 6H5H21" strokeLinecap="round" strokeLinejoin="round" />
@@ -1157,6 +1141,11 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           nodes={safeNodes}
           edges={edges}
           onNodesChange={wrappedOnNodesChange}
+          onNodeDragStart={onNodeDragStart}
+          onNodeDragStop={onNodeDragStop}
+          onSelectionStart={onSelectionStart}
+          onSelectionEnd={onSelectionEnd}
+          onPointerCancel={onSelectionEnd}
           onEdgesChange={wrappedOnEdgesChange}
           onConnect={onConnect}
           isValidConnection={isValidConnection}
@@ -1192,7 +1181,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           selectionOnDrag={false}
           selectionMode={SelectionMode.Partial}
           selectionKeyCode="Shift" // 按住 Shift + 左键框选
-          deleteKeyCode={null} // 禁用默认删除键，使用自定义 Backspace 处理（readOnly 时 handleDelete 也会拦）
+          deleteKeyCode={null} // 统一用 handleDelete 处理 Backspace / Delete
           panOnDrag={true} // 平移和缩放只读用户也可用
           zoomOnScroll={true}
           style={{ width: '100%', height: '100%' }}

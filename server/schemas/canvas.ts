@@ -30,6 +30,7 @@ const NodeTypeSchema = z.enum([
   'subprocess',
   'group',
   'text', // MVP v1.20.0：文本框节点，纯展示元素，无 Handle 不参与连线
+  'lane',
 ]);
 
 // 文本框节点字体 key（与 src/types/flow.ts TextFontKey 对齐）
@@ -316,7 +317,8 @@ export const MultiCanvasProjectSchema = z
           });
           continue;
         }
-        if (parent.type !== 'group') {
+        // 父节点为泳道由下方共享规则报错，以保证合并后也执行相同校验。
+        if (parent.type !== 'group' && parent.type !== 'lane') {
           ctx.addIssue({
             code: 'custom',
             message: `Node ${node.id} parentId ${node.parentId} points to non-group node (type=${parent.type})`,
@@ -326,11 +328,11 @@ export const MultiCanvasProjectSchema = z
       }
     }
 
-    for (const violation of checkNodeTypeRules(project)) {
+    for (const violation of checkNodeTypeRules(project, sheetNodeIndex)) {
       ctx.addIssue({
         code: 'custom',
         message: violation.message,
-        path: ['sheets', violation.sheetId, 'nodes', violation.targetId],
+        path: ['sheets', violation.sheetId, violation.collection ?? 'nodes', violation.targetId],
       });
     }
 

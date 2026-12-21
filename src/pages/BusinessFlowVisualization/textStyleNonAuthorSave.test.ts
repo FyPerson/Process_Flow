@@ -63,6 +63,13 @@ function legacyProject(): MultiCanvasProjectInput {
         name: 'sheet 1',
         nodes: [
           {
+            id: 'n_lane',
+            name: '导入泳道', type: 'lane', position: { x: 0, y: 0 },
+            size: { width: 400, height: 800 }, expandable: false,
+            description: '旧说明', style: { background: '#abcdef', width: 999, zIndex: 9 },
+            relatedNodeIds: [], textColor: '', textFontFamily: 'kaiti', textFontSize: 24,
+          },
+          {
             id: 'g_1',
             name: '分组 A',
             label: '分组 A',
@@ -141,7 +148,7 @@ function seed(): number {
         is_deprecated, deprecated_by, deprecated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL)`,
   );
-  for (const id of ['g_1', 'n_1', 'n_t1']) insMeta.run(canvasId, 's1', id, ALICE_S.id, now, ALICE_S.id, now);
+  for (const id of ['n_lane', 'g_1', 'n_1', 'n_t1']) insMeta.run(canvasId, 's1', id, ALICE_S.id, now, ALICE_S.id, now);
   db.prepare(
     `INSERT INTO canvas_versions (canvas_id, version, data, saved_by, saved_at) VALUES (?, 1, ?, ?, ?)`,
   ).run(canvasId, JSON.stringify(data), ALICE_S.id, now);
@@ -191,6 +198,9 @@ describe('S0 非作者打开后自动保存（历史带三字段的普通节点 
     const row = db.prepare('SELECT data FROM canvases WHERE id=?').get(canvasId) as { data: string };
     const nodes = (JSON.parse(row.data) as { sheets: { nodes: Record<string, unknown>[] }[] }).sheets[0].nodes;
     const byId = new Map(nodes.map((n) => [n.id as string, n]));
+    assert.equal(byId.get('n_lane')!.description, '旧说明');
+    assert.deepEqual(byId.get('n_lane')!.style, { background: '#abcdef', width: 999, zIndex: 9 });
+    assert.equal(byId.get('n_lane')!.textColor, '');
     assert.equal(byId.get('g_1')!.textColor, '');
     assert.equal(byId.get('g_1')!.textFontFamily, 'fangsong');
     assert.equal(byId.get('n_1')!.systemStatus, 'present');

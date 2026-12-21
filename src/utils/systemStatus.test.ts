@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { Node } from '@xyflow/react';
 import type { UserPublic } from '../auth/api.ts';
 import type { FlowNodeData, NodeType, SystemStatus } from '../types/flow.ts';
+import { hasCommittedEdit } from '../hooks/laneInteractions.ts';
 import { applySystemStatus, countSystemStatus, SYSTEM_STATUS_COLORS } from './systemStatus.ts';
 
 const author: UserPublic = { id: 1, username: 'author', nickname: 'author', role: 'user' };
@@ -95,4 +96,16 @@ describe('系统现状编辑', () => {
       assert.equal(applySystemStatus(nodes, 'process', value, admin, true)[0].data.systemStatus, value);
     }
   });
+});
+
+it('无效状态仍计入母集，拒绝和同值更新不写历史，单次改变才写历史', () => {
+  const invalid = example('decision');
+  Object.assign(invalid.data, { systemStatus: 'legacy' });
+  const before = [example('process', 'present'), invalid];
+  assert.deepEqual(countSystemStatus(before), { present: 1, absent: 0, trace: 0, unmarked: 1 });
+  assert.equal(hasCommittedEdit(before, applySystemStatus(before, 'process', 'trace', other, true)), false);
+  assert.equal(hasCommittedEdit(before, applySystemStatus(before, 'process', 'present', author, true)), false);
+  const next = applySystemStatus(before, 'process', 'trace', author, true);
+  assert.equal(hasCommittedEdit(before, next), true);
+  assert.equal(hasCommittedEdit(next, next), false);
 });
