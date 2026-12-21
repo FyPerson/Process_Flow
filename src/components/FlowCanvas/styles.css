@@ -204,6 +204,7 @@
 
 /* dedicated Canvas Area (Full Size Background) */
 .canvas-area {
+  --detail-panel-width: 480px;
   position: absolute;
   top: 0;
   left: 0;
@@ -342,4 +343,49 @@
 
 .source-edge-highlight {
   z-index: 999;
+}
+
+/* 给右侧详情面板与 React Flow 署名留位。只读图例不截获画布手势。 */
+.react-flow__panel.system-status-legend {
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 20px;
+  margin-bottom: 24px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.07);
+  font-size: 12px;
+  color: #475569;
+  transition: margin-right 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.system-status-legend.with-detail-panel {
+  margin-right: calc(15px + var(--detail-panel-width));
+}
+
+.system-status-legend strong {
+  grid-column: 1 / -1;
+  color: #1e293b;
+}
+
+.system-status-legend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.system-status-legend i {
+  width: 12px;
+  height: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+}
+
+.system-status-legend b {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }

@@ -5,7 +5,6 @@ import {
   // ... imports
   Controls,
   Background,
-  // Panel, // Unused
   useNodesState,
   // ...
   useEdgesState,
@@ -58,8 +57,6 @@ interface FlowCanvasProps {
   edges: Edge[];
   onNodesChange?: (changes: NodeChange[]) => void;
   onEdgesChange?: (changes: EdgeChange[]) => void;
-  showSubflows?: boolean;
-  onToggleSubflows?: () => void;
   onDataChange?: (sheetId: string, nodes: Node<FlowNodeData>[], edges: Edge[]) => void;
   getProjectData?: () => MultiCanvasProject;
   // 多画布标签栏相关
@@ -96,6 +93,7 @@ interface FlowCanvasProps {
 }
 
 import { OffscreenIndicators } from './OffscreenIndicators';
+import { SystemStatusLegend } from './SystemStatusLegend';
 
 // 内部组件：使用 useReactFlow hook (使用 memo 优化性能)
 const FlowCanvasContent = memo(function FlowCanvasContent({
@@ -103,8 +101,6 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   initialNodes,
   initialEdges,
   // These props are received but not currently used - prefixed with _ to satisfy ESLint
-  showSubflows: _showSubflows,
-  onToggleSubflows: _onToggleSubflows,
   onDataChange,
   getProjectData: _getProjectData,
   // 多画布标签栏相关
@@ -126,8 +122,6 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   sheetId?: string;
   initialNodes: Node<FlowNodeData>[];
   initialEdges: Edge[];
-  showSubflows?: boolean;
-  onToggleSubflows?: () => void;
   onDataChange?: (sheetId: string, nodes: Node<FlowNodeData>[], edges: Edge[]) => void;
   getProjectData?: () => MultiCanvasProject;
   // 多画布标签栏相关
@@ -1212,7 +1206,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           />
 
           <Controls />
-          {/* Controls used to be here, now moved out */}
+          <SystemStatusLegend nodes={nodes} panelVisible={showPanel && !!selectedElement} />
         </ReactFlow>
 
         {/* 指示器层 - 移到 ReactFlow 外部以避免随画布缩放平移 */}

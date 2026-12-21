@@ -61,7 +61,6 @@ function formatImportError(err: ApiError): string {
 }
 
 export function BusinessFlowVisualization() {
-  const [showSubflows, setShowSubflows] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // URL ?canvasId=12 → 挂接服务端画布；缺省时回退本地 localStorage（阶段 1 老数据）
@@ -715,26 +714,6 @@ export function BusinessFlowVisualization() {
     setTimeout(() => document.body.removeChild(input), 0);
   }, [setSearchParams, dirty, saving, conflict]);
 
-  // 过滤显示节点和边
-  const filterElements = useCallback(
-    (currentNodes: Node<FlowNodeData>[], currentEdges: Edge[], show: boolean) => {
-      if (show) {
-        return { nodes: currentNodes, edges: currentEdges };
-      } else {
-        // 隐藏子流程节点 (type === 'subprocess')
-        const visibleNodes = currentNodes.filter((n) => n.data.type !== 'subprocess');
-        const visibleNodeIds = new Set(visibleNodes.map((n) => n.id));
-
-        const visibleEdges = currentEdges.filter(
-          (e) => visibleNodeIds.has(e.source) && visibleNodeIds.has(e.target)
-        );
-
-        return { nodes: visibleNodes, edges: visibleEdges };
-      }
-    },
-    []
-  );
-
   // 使用 useMemo 直接从 activeSheet 计算节点和边，避免状态更新延迟问题
   const { processedNodes, processedEdges } = useMemo(() => {
     if (!activeSheet) {
@@ -844,15 +823,9 @@ export function BusinessFlowVisualization() {
         } as Edge;
       });
 
-    // 应用子流程过滤
-    const { nodes: visibleNodes, edges: visibleEdges } = filterElements(
-      flowNodes,
-      flowEdges,
-      showSubflows
-    );
-
-    return { processedNodes: visibleNodes, processedEdges: visibleEdges };
-  }, [activeSheet, activeSheetId, filterElements, showSubflows, readOnly, user, canvasWritable]);
+    // 四种业务节点均需可标注。传给编辑器的集合也用于保存，不能在这里丢弃子流程和连线。
+    return { processedNodes: flowNodes, processedEdges: flowEdges };
+  }, [activeSheet, activeSheetId, readOnly, user, canvasWritable]);
 
   // 初始加载
   // 默认数据只用于"无 URL canvasId 且 hook 也没拉到本地数据"的场景；
@@ -915,10 +888,6 @@ export function BusinessFlowVisualization() {
     },
     [readOnly, updateSheetData]
   );
-
-  const toggleSubflows = () => {
-    setShowSubflows(!showSubflows);
-  };
 
   if (loading || isProjectLoading) {
     return (
@@ -1116,8 +1085,6 @@ export function BusinessFlowVisualization() {
             sheetId={activeSheetId}
             nodes={processedNodes}
             edges={processedEdges}
-            showSubflows={showSubflows}
-            onToggleSubflows={toggleSubflows}
             onDataChange={handleDataChange}
             getProjectData={getProjectData}
             readOnly={readOnly}

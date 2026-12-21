@@ -15,6 +15,7 @@ import {
 import { FlowNodeData } from '../types/flow';
 import type { UserPublic } from '../auth/api';
 import { newEdgeId } from '../utils/ids';
+import { applySystemStatus } from '../utils/systemStatus';
 import {
     canApplyNodeUpdate,
     canDeleteNodeData,
@@ -416,6 +417,18 @@ export function useFlowHandlers({
                 canvasWritable,
             )) {
                 // 默默吞掉，UI / 画布 / 面板状态都不动（防漏层）
+                return;
+            }
+            // 系统现状仅接受单独的补丁。面板按 id 从 allNodes 读取最新值，无需回写点击时的快照。
+            if ('systemStatus' in dataUpdates) {
+                if (updatedStyle || Object.keys(dataUpdates).length !== 1) return;
+                setNodes((current) => {
+                    const next = applySystemStatus(current, nodeId, dataUpdates.systemStatus, user, canvasWritable);
+                    if (next === current) return current;
+                    saveHistory(next, edges);
+                    triggerAutoSave(next, edges);
+                    return next;
+                });
                 return;
             }
             setNodes((nds) => {

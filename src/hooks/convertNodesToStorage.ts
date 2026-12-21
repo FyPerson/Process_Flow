@@ -6,6 +6,7 @@
 
 import type { Node } from '@xyflow/react';
 import type { FlowNodeData } from '../types/flow';
+import { supportsSystemStatus } from '../utils/systemStatus';
 import { pickTextStyleFields } from '../utils/textStyleFields';
 
 // 存储节点格式（用于保存）
@@ -182,7 +183,7 @@ export function convertNodesToStorage(nodes: Node<FlowNodeData>[]): StorageNode[
       // P3D-1 codex 必修 3：creator_id/creator_username 反向透传（同分组节点说明）
       creator_id: node.data.creator_id as number | undefined,
       creator_username: node.data.creator_username as string | undefined,
-      ...(node.data.systemStatus !== undefined ? { systemStatus: node.data.systemStatus } : {}),
+      ...(supportsSystemStatus(node.data.type) && node.data.systemStatus !== undefined ? { systemStatus: node.data.systemStatus } : {}),
       // S0（方案 §4.9）：历史普通节点可能带文本框三字段，原样透传（编辑入口仍只在文本框）
       ...pickTextStyleFields(node.data),
     };

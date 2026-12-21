@@ -5,6 +5,7 @@ import { NodeStyleEditor } from './NodeStyleEditor';
 import { ScreenshotManager } from './ScreenshotManager';
 import { DatabaseTableEditor } from './DatabaseTableEditor';
 import { normalizeColor } from '../../utils/colorUtils';
+import { SYSTEM_STATUS_OPTIONS, supportsSystemStatus } from '../../utils/systemStatus';
 import { getIframeUrl } from '../../config/iframeMapping';
 import { SelectedElement } from './index';
 import { BufferedInput } from '../common/BufferedInput';
@@ -211,6 +212,11 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
 
     const [activeTab, setActiveTab] = useState<'properties' | 'style' | 'data'>('properties');
 
+    // 选中对象是点击时的快照，撤销/重做时 ID 不变，状态要读当前节点。
+    const currentNode = selectedElement.type === 'node'
+        ? allNodes.find(n => n.id === selectedElement.data.id)
+        : undefined;
+
     return (
         <>
             <div className="panel-tabs">
@@ -256,6 +262,30 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
                                     placeholder="节点名称"
                                 />
                             </div>
+                            {currentNode && supportsSystemStatus(currentNode.data.type) && (
+                                <div className="info-item">
+                                    <span className="info-label">系统现状</span>
+                                    <div className="system-status-options" role="radiogroup" aria-label="系统现状">
+                                        {SYSTEM_STATUS_OPTIONS.map(({ value, label }) => (
+                                            <label key={label}>
+                                                <input
+                                                    type="radio"
+                                                    name="systemStatus"
+                                                    value={value ?? 'unmarked'}
+                                                    checked={currentNode.data.systemStatus === value}
+                                                    onChange={() => onNodeChange(currentNode.id, { data: { systemStatus: value } })}
+                                                />
+                                                {label}
+                                            </label>
+                                        ))}
+                                    </div>
+                                    <small className="system-status-hint">
+                                        {currentNode.data.systemStatus === 'trace'
+                                            ? '系统仅留有记录，未在系统内实际操作或已停用。'
+                                            : '选择“未标注”可恢复节点原有配色。'}
+                                    </small>
+                                </div>
+                            )}
                             <div className="info-item">
                                 <span className="info-label">描述</span>
                                 <textarea

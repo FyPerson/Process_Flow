@@ -249,7 +249,8 @@
 /* ------------------------------------------------
    1. 流程节点 (Process)
    ------------------------------------------------ */
-.node-process {
+.node-process,
+.node-subprocess {
   /* 默认背景，但可以通过 style prop 的 backgroundColor 覆盖（内联样式优先级更高） */
   background: #ffffff;
   border: 1px solid #cbd5e1;
@@ -267,9 +268,21 @@
 }
 
 /* 悬停效果：边框变蓝 + 背景微蓝 */
-.node-process:hover {
+.node-process:not(.has-system-status):hover {
   border-color: #3b82f6 !important;
   background-color: #eff6ff !important;
+}
+
+/* 状态只覆盖业务底色和边框。保持选中反馈，并防止原有渐变遮住状态色。 */
+.custom-flow-node.has-system-status:is(.node-process, .node-subprocess) {
+  background: var(--status-fill) !important;
+  border-color: var(--status-stroke) !important;
+  border-style: var(--status-line) !important;
+}
+
+.custom-flow-node.has-system-status:is(.node-process, .node-subprocess):is(:hover, .selected) {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
 }
 
 .custom-flow-node.node-process.selected {
@@ -400,7 +413,7 @@ div.custom-flow-node.node-data.selected,
 }
 
 /* 悬停效果：SVG 线条变蓝 + 填充微蓝 */
-.node-data:hover .data-shape svg rect {
+.node-data:not(.has-system-status):hover .data-shape svg rect {
   stroke: #3b82f6 !important;
   fill: #eff6ff !important;
   transition: all 0.3s;
@@ -432,7 +445,7 @@ div.custom-flow-node.node-data.selected,
   transition: stroke 0.3s;
 }
 
-.node-data .data-shape svg rect {
+.node-data:where(:not(.has-system-status)) .data-shape svg rect {
   stroke: #cbd5e1;
   stroke-width: 1;
   transition: stroke 0.3s;
@@ -504,7 +517,7 @@ div.custom-flow-node.node-decision.selected,
 }
 
 /* 悬停效果：SVG 线条变蓝 + 填充微蓝 */
-.node-decision:hover .diamond-shape svg polygon {
+.node-decision:not(.has-system-status):hover .diamond-shape svg polygon {
   stroke: #3b82f6 !important;
   fill: #eff6ff !important;
   transition: all 0.3s;

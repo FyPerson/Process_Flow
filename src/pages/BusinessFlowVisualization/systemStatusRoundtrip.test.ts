@@ -31,6 +31,14 @@ describe('系统现状保存与加载', () => {
     }
   }
 
+  it('非业务类型不保存过期的系统现状', () => {
+    for (const type of ['terminator', 'text', 'group'] as const) {
+      const node = storageNodeToFlowNode({ ...base, type }, context);
+      node.data.systemStatus = 'trace';
+      assert.equal(Object.hasOwn(convertNodesToStorage([node])[0], 'systemStatus'), false);
+    }
+  });
+
   it('历史画布未标注时不产生字段', () => {
     for (const type of ['process', 'terminator', 'text', 'group'] as const) {
       const node = storageNodeToFlowNode({ ...base, type }, context);

@@ -10,6 +10,7 @@ import {
 
 import { FlowNodeData } from '../../types/flow';
 import { getUniqueName } from '../../utils/uniqueName';
+import { SYSTEM_STATUS_COLORS, supportsSystemStatus } from '../../utils/systemStatus';
 import { formatDeprecatedTooltip } from '../../utils/formatDeprecated';
 import { formatCreatorName } from '../../auth/formatCreatorName';
 import { useAnnotationBadge } from '../NodeDetailPanel/annotationBadgeContext';
@@ -39,9 +40,12 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
   // 获取背景色：
   // 对于判断节点和数据节点，从 data.backgroundColor 读取（不保存在 style 中，避免应用到外层容器）
   // 对于其他节点，从 style 中读取
+  // 仅改变渲染结果，不向节点样式或 SVG 底色字段回写状态颜色。
+  const statusColors = nodeData.systemStatus && supportsSystemStatus(nodeData.type)
+    ? SYSTEM_STATUS_COLORS[nodeData.systemStatus] : undefined;
   let backgroundColor: string | null = null;
   if (nodeData.type === 'decision' || nodeData.type === 'data') {
-    backgroundColor = nodeData.backgroundColor || null;
+    backgroundColor = statusColors?.backgroundColor || nodeData.backgroundColor || null;
   } else {
     backgroundColor =
       nodeStyle?.backgroundColor ||
@@ -242,7 +246,7 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
       }
     }
 
-    return `${baseClass} ${typeClass} ${subTypeClass} ${expandableClass} ${selectedClass} ${customBgClass} ${hasScreenshotsClass} ${deprecatedClass} ${notEditableClass}`.trim();
+    return `${baseClass} ${typeClass} ${subTypeClass} ${expandableClass} ${selectedClass} ${customBgClass} ${statusColors ? 'has-system-status' : ''} ${hasScreenshotsClass} ${deprecatedClass} ${notEditableClass}`.trim();
   };
 
   // P3D-2 step 8：节点创建者 hover tooltip
@@ -298,6 +302,12 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
   const mergedStyle = {
     ...nodeStyle,
     ...(backgroundColor ? { backgroundColor } : {}),
+    // 保留原始 border / background 简写，清除标注时由 CSS 恢复。
+    ...(statusColors && {
+      '--status-fill': statusColors.backgroundColor,
+      '--status-stroke': statusColors.borderColor,
+      '--status-line': statusColors.borderStyle,
+    }),
   };
 
   // Handle 样式优化：白色填充，深色边框，稍微大一点
@@ -490,7 +500,8 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
             <polygon
               points="50,0 100,50 50,100 0,50"
               fill={backgroundColor || `url(#decisionGradient-${id})`}
-              stroke={(nodeStyle?.borderColor as string) || '#cbd5e1'}
+              stroke={statusColors?.borderColor || (nodeStyle?.borderColor as string) || '#cbd5e1'}
+              strokeDasharray={statusColors?.borderStyle === 'dashed' ? '4 3' : undefined}
               strokeWidth={nodeStyle?.borderWidth ? `${nodeStyle.borderWidth}px` : '1px'}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -564,7 +575,8 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
               rx="8"
               ry="8"
               fill={backgroundColor || `url(#dataGradient-${id})`}
-              stroke={(nodeStyle?.borderColor as string) || '#cbd5e1'}
+              stroke={statusColors?.borderColor || (nodeStyle?.borderColor as string) || '#cbd5e1'}
+              strokeDasharray={statusColors?.borderStyle === 'dashed' ? '4 3' : undefined}
               strokeWidth={nodeStyle?.borderWidth ? `${nodeStyle.borderWidth}px` : '1px'}
               strokeLinecap="round"
               strokeLinejoin="round"
