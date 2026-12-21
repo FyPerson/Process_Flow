@@ -1,3 +1,4 @@
+import { ownerlessServerLanes } from './laneRuntime';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Node, Edge } from '@xyflow/react';
 import {
@@ -118,6 +119,7 @@ export interface UseMultiCanvasReturn {
   /** 数据被"整体替换"的次数（fetch / discardAndReload / loadProject / canvasId 切换都递增）。
    * caller 把这个值拼进 FlowCanvas key 强制 remount，避免 React Flow 内部 state 缓存旧节点 */
   loadRevision: number;
+  missingLaneOwners: ReadonlySet<string>;
 
   // === 服务端协作字段（P2G + P2H）===
   canvasId: number | null;
@@ -384,6 +386,7 @@ export function useMultiCanvas(
   const [canvasMetaState, setCanvasMetaState] = useState<CanvasMetaState>(() =>
     canvasIdProp != null ? { kind: 'loading' } : { kind: 'local' },
   );
+  const [missingLaneOwners, setMissingLaneOwners] = useState<ReadonlySet<string>>(() => new Set());
   const [loadRevision, setLoadRevision] = useState(0);
   const bumpLoadRevision = useCallback(() => {
     setLoadRevision((v) => v + 1);
@@ -461,6 +464,7 @@ export function useMultiCanvas(
           if (canvasIdRef.current !== canvasIdProp) return;
           // 真正 ref-first：先同步 ref，再 setState
           serverVersionRef.current = row.version;
+          setMissingLaneOwners(ownerlessServerLanes(row.data));
           setProject(row.data);
           setCanvasId(row.id);
           setServerVersion(row.version);
@@ -813,6 +817,7 @@ export function useMultiCanvas(
       if (canvasIdRef.current !== id) return;
       canvasIdRef.current = row.id;
       serverVersionRef.current = row.version;
+      setMissingLaneOwners(ownerlessServerLanes(row.data));
       setProject(row.data);
       setCanvasId(row.id);
       setServerVersion(row.version);
@@ -913,6 +918,7 @@ export function useMultiCanvas(
           // 默认路径（无后续编辑）：整体替换 + 推进 ref + 清 dirty + 删草稿
           serverVersionRef.current = plan.newVersion;
           setServerVersion(plan.newVersion);
+          setMissingLaneOwners(ownerlessServerLanes(plan.newProjectData));
           setProject(plan.newProjectData);
           projectRef.current = plan.newProjectData;
           bumpLoadRevision();
@@ -1040,6 +1046,7 @@ export function useMultiCanvas(
       // 用户在 GET 期间切走了，丢弃结果
       if (canvasIdRef.current !== capturedCanvasId) return;
       serverVersionRef.current = row.version;
+      setMissingLaneOwners(ownerlessServerLanes(row.data));
       setProject(row.data);
       setServerVersion(row.version);
       // P3D-2 step 2：拿到新 server meta 后切到 'server' 态
@@ -1212,6 +1219,7 @@ export function useMultiCanvas(
     getProjectData,
     isLoading,
     loadRevision,
+    missingLaneOwners,
     canvasId,
     serverVersion,
     dirty,

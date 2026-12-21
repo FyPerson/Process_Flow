@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { UserPublic } from '../../auth/api.ts';
 import { storageNodeToFlowNode, type LoadedStorageNode } from './storageNodeToFlowNode.ts';
+import { ownerlessServerLanes } from '../../hooks/laneRuntime.ts';
 import { convertNodesToStorage } from '../../hooks/convertNodesToStorage.ts';
 
 const author = { id: 2, username: 'owner', role: 'user' } as UserPublic;
@@ -77,4 +78,30 @@ it('未持久化的本地泳道切页后仍可编辑，不凭空增加作者', (
   assert.equal(n.draggable, true);
   const [out] = JSON.parse(JSON.stringify(convertNodesToStorage([n])));
   assert.equal(Object.hasOwn(out, 'creator_id'), false);
+});
+
+it('服务端无作者的泳道不能被误认成当前用户刚刚新建', () => {
+  const missing = { ...saved, creator_id: undefined, creator_username: undefined };
+  const missingOwners = ownerlessServerLanes({
+    sheets: [{ id: 'one', nodes: [missing] }, { id: 'two', nodes: [saved] }],
+  });
+  assert.deepEqual([...missingOwners], ['one/n_lane']);
+  const n = storageNodeToFlowNode(missing, {
+    user: other, canvasWritable: true, readOnly: false, serverOwnerMissing: missingOwners.has('one/' + missing.id),
+  });
+  assert.equal(n.data.__localNew, false);
+  assert.equal(n.data.__canEdit, false);
+  assert.equal(n.draggable, false);
+});
+
+it('本地新建的泳道在只读画布上或未登录时也禁止修改', () => {
+  for (const ctx of [
+    { user: author, canvasWritable: false, readOnly: true },
+    { user: null, canvasWritable: true, readOnly: false },
+  ]) {
+    const node = storageNodeToFlowNode({ ...saved, creator_id: undefined }, ctx);
+    assert.equal(node.data.__localNew, true);
+    assert.equal(node.data.__canEdit, false);
+    assert.equal(node.draggable, false);
+  }
 });

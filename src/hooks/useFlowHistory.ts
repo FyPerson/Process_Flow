@@ -5,6 +5,7 @@ import { safeDeepCopy } from '../utils/deepCopy';
 import { FlowNodeData } from '../types/flow';
 import { mergeSnapshotByPermission, mergeEdgesForMergedNodes } from '../auth/canEditNode';
 import type { UserPublic } from '../auth/api';
+import { withLaneRuntime } from './laneRuntime';
 
 interface HistoryState {
   nodes: Node<FlowNodeData>[];
@@ -12,6 +13,17 @@ interface HistoryState {
 }
 
 const MAX_HISTORY = 50;
+
+/** 先按原权限规则决定恢复哪些节点，再按当前用户计算泳道交互权限。 */
+export function restoreHistoryNodes(
+  snapshot: Node<FlowNodeData>[],
+  current: Node<FlowNodeData>[],
+  user: UserPublic | null,
+  canvasWritable: boolean,
+): Node<FlowNodeData>[] {
+  const merged = mergeSnapshotByPermission(snapshot, current, user, canvasWritable);
+  return merged.map(node => withLaneRuntime(node, user, canvasWritable));
+}
 
 /**
  * P3D-2 step 9：snapshot 实质相等判定（用于 saveHistory 幂等）。
@@ -58,9 +70,9 @@ export function useFlowHistory() {
   // P3D-2 step 9 / 八审 + 九审 Low 1：React 18 StrictMode 双调用下 saveHistory 不幂等
   // → 同一 snapshot 会重复入栈，undo 需要按多次才能跨过去。
   // 修法：与栈顶 snapshot 序列化对比，相同则跳过。
-  const saveHistory = useCallback((nodes: Node<FlowNodeData>[], edges: Edge[]) => {
-    // 如果正在执行撤销/重做操作，不保存历史
-    if (isUndoRedoRef.current) {
+  const saveHistory = useCallback((nodes: Node<FlowNodeData>[], edges: Edge[], source?: 'paste' | 'explicit') => {
+    // 回放后的 100 ms 内自动事件仍须忽略。调用方确认新用户操作已提交后，才可写入新分支。
+    if (isUndoRedoRef.current && source !== 'paste' && source !== 'explicit') {
       return;
     }
 
@@ -120,7 +132,7 @@ export function useFlowHistory() {
         const state = historyRef.current[currentIndexRef.current];
         const snapshotNodes = safeDeepCopy(state.nodes);
         const snapshotEdges = safeDeepCopy(state.edges);
-        const mergedNodes = mergeSnapshotByPermission(snapshotNodes, currentNodes, user, canvasWritable);
+        const mergedNodes = restoreHistoryNodes(snapshotNodes, currentNodes, user, canvasWritable);
         const mergedEdges = mergeEdgesForMergedNodes(
           snapshotEdges,
           currentEdges,
@@ -157,7 +169,7 @@ export function useFlowHistory() {
         const state = historyRef.current[currentIndexRef.current];
         const snapshotNodes = safeDeepCopy(state.nodes);
         const snapshotEdges = safeDeepCopy(state.edges);
-        const mergedNodes = mergeSnapshotByPermission(snapshotNodes, currentNodes, user, canvasWritable);
+        const mergedNodes = restoreHistoryNodes(snapshotNodes, currentNodes, user, canvasWritable);
         const mergedEdges = mergeEdgesForMergedNodes(
           snapshotEdges,
           currentEdges,

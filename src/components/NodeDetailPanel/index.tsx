@@ -11,6 +11,8 @@ import { NodePropertiesPanel } from './NodePropertiesPanel';
 import { EdgePropertiesPanel } from './EdgePropertiesPanel';
 import { GroupPropertiesPanel, GroupUpdateParams } from './GroupPropertiesPanel';
 import { TextNodePropertiesPanel } from './TextNodePropertiesPanel';
+import { LanePropertiesPanel } from './LanePropertiesPanel';
+import { absoluteCenter, getLaneOf } from '../../utils/lanes';
 import { DeprecateNodeSection } from './DeprecateNodeSection';
 import { AnnotationPanel } from './AnnotationPanel';
 import './styles.css?v=2.0';
@@ -107,12 +109,13 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
   // - 边没有节点级权限语义（边操作走 canvasWritable 兜底，一审 M2 显式锁定）
   // - canvasWritable = !readOnly（与 FlowCanvas 同口径，单一来源）
   const canvasWritable = !readOnly;
-  const canEdit = useMemo(() => {
-    // 一审 M2：边没有 creator 语义，直接 fallback 到 canvasWritable —— 防止 EdgePropertiesPanel
-    // 因当前选中节点的 creator 不是自己而被误禁用
-    if (!selectedElement || selectedElement.type !== 'node') return canvasWritable;
-    return canEditNodeData(selectedElement.data, user, canvasWritable);
-  }, [selectedElement, user, canvasWritable]);
+  // 点击时的快照不会随拖动、调整尺寸或撤销而更新。归属、泳道属性与权限均按当前页实时节点判断。
+  const currentNode = selectedElement?.type === 'node'
+    ? allNodes.find(node => node.id === selectedElement.data.id)
+    : undefined;
+  const canEdit = selectedElement?.type === 'node'
+    ? !!currentNode && canEditNodeData(currentNode.data, user, canvasWritable)
+    : canvasWritable;
   // P3D-2 step 4：safe* 回调按"可写性"分三层：
   // - 普通编辑（NodePropertiesPanel / GroupPropertiesPanel 普通字段 / onRemoveFromGroup）：用 canEdit
   //   非可编辑节点 → no-op（与中心 mutation gate 同口径）
@@ -247,7 +250,7 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
     setShowPageSelector(false);
   };
 
-  if (!selectedElement) {
+  if (!selectedElement || (selectedElement.type === 'node' && !currentNode)) {
     if (viewingScreenshot) {
       return (
         <ScreenshotViewer
@@ -261,11 +264,11 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
   }
 
   const isNode = selectedElement.type === 'node';
-  const isGroupNode = isNode && selectedElement.node?.type === 'group';
-  // 文本框节点（MVP v1.20.0）：纯展示，仅显示精简面板，不显示废弃/批注
-  const isTextNode =
-    isNode &&
-    (selectedElement.node?.type === 'text' || selectedElement.data.type === 'text');
+  const isGroupNode = isNode && currentNode?.type === 'group';
+  const isTextNode = isNode && currentNode?.type === 'text';
+  const isLaneNode = isNode && currentNode?.type === 'lane';
+  const isDisplayNode = isTextNode || isLaneNode;
+  const lane = currentNode && !isLaneNode ? getLaneOf(currentNode, allNodes) : null;
 
   // 获取分组的子节点
   const childNodes = isGroupNode
@@ -276,6 +279,7 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
   const getPanelTitle = () => {
     if (isGroupNode) return '分组属性';
     if (isTextNode) return '文本框';
+    if (isLaneNode) return '泳道属性';
     if (isNode) return '节点属性';
     return '连线属性';
   };
@@ -304,12 +308,8 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
               <button
                 className="locate-btn"
                 onClick={() => {
-                  if (selectedElement.node) {
-                    const { position, measured } = selectedElement.node;
-                    const width = measured?.width || 0;
-                    const height = measured?.height || 0;
-                    const x = position.x + width / 2;
-                    const y = position.y + height / 2;
+                  if (currentNode) {
+                    const { x, y } = absoluteCenter(currentNode, allNodes);
                     const zoom = getZoom();
                     setCenter(x, y, { zoom, duration: 1000 });
                   }
@@ -356,14 +356,20 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
                 lineHeight: 1.5,
               }}
             >
-              此节点由 <strong>{formatCreatorName(selectedElement.data)}</strong> 创建，仅作者或管理员可编辑。
-              {!isGroupNode && '如需标记废弃请使用下方按钮。'}
+              此节点由 <strong>{formatCreatorName(currentNode?.data ?? selectedElement.data)}</strong> 创建，仅作者或管理员可编辑。
+              {!isGroupNode && !isDisplayNode && '如需标记废弃请使用下方按钮。'}
             </div>
           )}
 
-          {/* P3E-3：顶层 tab 切换（仅节点；edge 不显示 tab，保持原渲染流）
-              文本框节点不显示批注 tab——纯展示元素，无批注语义 */}
-          {isNode && !isTextNode && selectedElement.type === 'node' && annotationsBundle && (() => {
+          {currentNode && !isLaneNode && (
+            <div className="node-lane-membership">
+              <span className="info-label">所属泳道</span>
+              <output aria-label="所属泳道">{lane ? lane.data.name || '未命名泳道' : '无'}</output>
+            </div>
+          )}
+
+          {/* 文本框和泳道只显示自身属性，不提供批注。 */}
+          {isNode && !isDisplayNode && selectedElement.type === 'node' && annotationsBundle && (() => {
             const sheetIdForTab = annotationsBundle.sheetId;
             const annotationsForTabBadge = sheetIdForTab
               ? annotationsBundle.getAnnotationsForNode(sheetIdForTab, selectedElement.data.id)
@@ -419,8 +425,16 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
           })()}
 
           {/* === 详情 tab === */}
-          {panelTab === 'details' && (
+          {(panelTab === 'details' || isDisplayNode) && (
             <>
+              {isLaneNode && currentNode && (
+                <LanePropertiesPanel
+                  node={currentNode}
+                  onNodeChange={safeOnNodeChange}
+                  canEdit={canEdit}
+                />
+              )}
+
               {/* Group Node Content */}
               {isGroupNode && selectedElement.type === 'node' && selectedElement.node && safeOnGroupChange && safeOnUngroup && safeOnRemoveFromGroup && (
                 <GroupPropertiesPanel
@@ -446,7 +460,7 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
               )}
 
               {/* Regular Node Content */}
-              {isNode && !isGroupNode && !isTextNode && selectedElement.type === 'node' && (
+              {isNode && !isGroupNode && !isDisplayNode && selectedElement.type === 'node' && (
                 <NodePropertiesPanel
                   selectedElement={selectedElement}
                   onNodeChange={safeOnNodeChange}
@@ -462,8 +476,8 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
               {/* P3C 标废弃区块（节点专属；details tab 内显示）
                   一审 H1：必须走 safeOnDeprecateChange（仅 canvasWritable gate），不走 safeOnNodeChange（canEdit gate）
                   M1: 此区块在 NodeDetailPanel 顶层，不在 NodePropertiesPanel 的 fieldset 内部，所以浏览器原生 disabled 不影响
-                  文本框（isTextNode）不显示废弃区块——纯展示元素，无废弃语义 */}
-              {isNode && !isTextNode && selectedElement.type === 'node' && (
+                  文本框和泳道不显示废弃区块。 */}
+              {isNode && !isDisplayNode && selectedElement.type === 'node' && (
                 <DeprecateNodeSection
                   nodeData={selectedElement.data}
                   allNodes={allNodes}
@@ -475,10 +489,10 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
             </>
           )}
 
-          {/* === 批注 tab === （文本框不渲染） */}
+          {/* === 批注 tab === （文本框、泳道不渲染） */}
           {panelTab === 'annotations'
             && isNode
-            && !isTextNode
+            && !isDisplayNode
             && selectedElement.type === 'node'
             && annotationsBundle
             && annotationsBundle.sheetId && (

@@ -42,3 +42,14 @@ export function lanePaint(value: unknown): string | undefined {
     && (typeof CSS === 'undefined' || CSS.supports('color', value))
     ? value : undefined;
 }
+
+// 只记录服务端明确返回、却缺少作者的异常泳道。不能据 creator_id 缺失将它视为本地新增。
+export function ownerlessServerLanes(project: { sheets: {id: string; nodes: {id: string; type: string; creator_id?: number}[]}[] }) {
+  const ids = new Set<string>();
+  for (const sheet of project.sheets) {
+    for (const n of sheet.nodes) {
+      if (n.type === 'lane' && typeof n.creator_id !== 'number') ids.add(sheet.id + '/' + n.id);
+    }
+  }
+  return ids;
+}

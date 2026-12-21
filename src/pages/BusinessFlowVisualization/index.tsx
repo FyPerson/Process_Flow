@@ -97,6 +97,7 @@ export function BusinessFlowVisualization() {
     getProjectData,
     isLoading: isProjectLoading,
     loadRevision,
+    missingLaneOwners,
     canvasId,
     serverVersion,
     dirty,
@@ -730,7 +731,10 @@ export function BusinessFlowVisualization() {
     // S0：逐节点映射抽到 storageNodeToFlowNode.ts（lane / group / text / custom 四路分派，
     // 文本框三字段在所有分支透传；方案 §4.7 / §4.5 第 5 项）
     const flowNodes: Node<FlowNodeData>[] = activeSheet.nodes.map((node) =>
-      storageNodeToFlowNode(node, { user, canvasWritable, readOnly }),
+      storageNodeToFlowNode(node, {
+        user, canvasWritable, readOnly,
+        serverOwnerMissing: canvasId !== null && missingLaneOwners.has(activeSheet.id + '/' + node.id),
+      }),
     );
 
     flowNodes.sort((a, b) => renderOrder(a) - renderOrder(b));
@@ -821,7 +825,7 @@ export function BusinessFlowVisualization() {
 
     // 四种业务节点均需可标注。传给编辑器的集合也用于保存，不能在这里丢弃子流程和连线。
     return { processedNodes: flowNodes, processedEdges: flowEdges };
-  }, [activeSheet, activeSheetId, readOnly, user, canvasWritable]);
+  }, [activeSheet, activeSheetId, readOnly, user, canvasWritable, missingLaneOwners, canvasId]);
 
   // 初始加载
   // 默认数据只用于"无 URL canvasId 且 hook 也没拉到本地数据"的场景；

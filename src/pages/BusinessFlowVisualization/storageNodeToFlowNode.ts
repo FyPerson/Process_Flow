@@ -29,6 +29,7 @@ export interface StorageNodeToFlowNodeContext {
   canvasWritable: boolean;
   /** 注入 data.readOnly 让节点组件自己感知（= !canvasWritable） */
   readOnly: boolean;
+  serverOwnerMissing?: boolean;
 }
 
 export function storageNodeToFlowNode(
@@ -60,7 +61,7 @@ export function storageNodeToFlowNode(
       data: {
         id: node.id, name: node.name, type: 'lane', expandable: false,
         creator_id: node.creator_id, creator_username: node.creator_username,
-        __localNew: typeof node.creator_id !== 'number',
+        __localNew: !ctx.serverOwnerMissing && typeof node.creator_id !== 'number',
         is_deprecated: node.is_deprecated,
         __laneExtras: pickLaneExtras(node),
         ...pickTextStyleFields(node),

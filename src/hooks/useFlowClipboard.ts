@@ -1,10 +1,13 @@
-import { useCallback } from 'react';
-import { Node, Edge } from '@xyflow/react';
+import { renderOrder } from './laneInteractions';
+import { useCallback, useLayoutEffect, useRef } from 'react';
+import type { Node, Edge } from '@xyflow/react';
 import { safeDeepCopy } from '../utils/deepCopy';
 import { newNodeId, newGroupId } from '../utils/ids';
 import { getUniqueName } from '../utils/uniqueName';
-
-import { FlowNodeData } from '../types/flow';
+import type { FlowNodeData } from '../types/flow';
+import type { UserPublic } from '../auth/api';
+import { withLaneRuntime } from './laneRuntime';
+import { canEditNodeData } from '../auth/canEditNode';
 
 const OFFSET_X = 30; // 水平偏移
 const OFFSET_Y = 30; // 垂直偏移
@@ -15,6 +18,36 @@ const META_KEYS_TO_RESET = [
   'updated_by', 'updated_at',
   'is_deprecated', 'deprecated_by', 'deprecated_at', 'deprecated_by_username',
 ];
+
+function allocateIds(nodes: Node<FlowNodeData>[]) {
+  const ids = new Map<string, string>();
+  for (const node of nodes) {
+    ids.set(node.id, node.type === 'group' ? newGroupId() : newNodeId());
+  }
+  return ids;
+}
+
+// 仅处理已深拷贝的副本。普通关联和泳道导入时保留的历史关联必须使用同一张 ID 映射。
+function remapRelatedIds(data: Record<string, unknown>, ids: ReadonlyMap<string, string>) {
+  const related = data.relatedNodeIds;
+  if (!Array.isArray(related)) return;
+  const mapped = related
+    .filter((id): id is string => typeof id === 'string' && ids.has(id))
+    .map(id => ids.get(id)!);
+  if (mapped.length) data.relatedNodeIds = mapped;
+  else delete data.relatedNodeIds;
+}
+
+// 满 200 字的泳道名再拼后缀会令整份画布保存失败。仅重名时为后缀预留位置。
+function uniqueLaneName(base: string, used: Set<string>): string {
+  if (base.length <= 200 && !used.has(base)) return base;
+  for (let i = 1; ; i++) {
+    const suffix = `_${i}`;
+    const prefix = base.slice(0, 200 - suffix.length).replace(/[\uD800-\uDBFF]$/, '');
+    const candidate = prefix + suffix;
+    if (!used.has(candidate)) return candidate;
+  }
+}
 
 // P3B codex 二审/三审：把"生成新节点列表 + remap 引用"抽成纯函数，便于单测
 // 行为约定：
@@ -40,28 +73,31 @@ const META_KEYS_TO_RESET = [
 export function remapClipboardNodes(
   clipboardData: Node<FlowNodeData>[],
   existingNames: string[] = [],
+  user: UserPublic | null = null,
+  idMap: ReadonlyMap<string, string> = allocateIds(clipboardData),
 ): Node<FlowNodeData>[] {
-  const idMap = new Map<string, string>();
-  for (const node of clipboardData) {
-    idMap.set(node.id, node.type === 'group' ? newGroupId() : newNodeId());
-  }
   // 名称去重：用一个会随每次分配新名字而扩展的 Set，防止剪贴板内多个节点同名互撞
   // （比如剪贴板里两个都叫 "Child1"，第二个不能也叫 "Child1_1" 如果它已被第一个占了）
   const usedNames = new Set<string>(existingNames);
   return clipboardData.map((node) => {
     const newId = idMap.get(node.id)!;
     const copied = safeDeepCopy(node);
-    const cleanData = { ...(copied.data || {}) } as Record<string, unknown>;
+    const cleanData = { ...copied.data };
     for (const key of META_KEYS_TO_RESET) delete cleanData[key];
     cleanData.__localNew = true;
     cleanData.id = newId;
+    // preparePaste 已校验目标画布可写，源节点的作者和只读标记不能限制新副本。
+    cleanData.readOnly = user === null;
+    cleanData.__canEdit = canEditNodeData(cleanData, user, user !== null);
     // name/label 去重：group 用 label 作为显示名，其他用 name
     // （与 onAddNode/onCreateGroup 同口径，见 useFlowOperations.ts）
     const isGroup = node.type === 'group';
     const nameKey = isGroup ? 'label' : 'name';
     const baseName = typeof cleanData[nameKey] === 'string' ? (cleanData[nameKey] as string) : '';
     if (baseName) {
-      const uniqueName = getUniqueName(baseName, usedNames);
+      const uniqueName = node.type === 'lane'
+        ? uniqueLaneName(baseName, usedNames)
+        : getUniqueName(baseName, usedNames);
       cleanData[nameKey] = uniqueName;
       usedNames.add(uniqueName);
       // group 的 name 字段（兜底显示）也同步，与 onCreateGroup 一致
@@ -69,18 +105,12 @@ export function remapClipboardNodes(
         cleanData.name = uniqueName;
       }
     }
-    const oldRelated = (copied.data as { relatedNodeIds?: unknown })?.relatedNodeIds;
-    if (Array.isArray(oldRelated)) {
-      const remapped = oldRelated
-        .filter((rid): rid is string => typeof rid === 'string' && idMap.has(rid))
-        .map((rid) => idMap.get(rid)!);
-      if (remapped.length > 0) {
-        cleanData.relatedNodeIds = remapped;
-      } else {
-        delete cleanData.relatedNodeIds;
-      }
+    remapRelatedIds(cleanData, idMap);
+    const extras = cleanData.__laneExtras;
+    if (copied.type === 'lane' && extras && typeof extras === 'object' && !Array.isArray(extras)) {
+      remapRelatedIds(extras as Record<string, unknown>, idMap);
     }
-    const oldParentId = copied.parentId;
+    const oldParentId = copied.type === 'lane' ? undefined : copied.parentId;
     const parentRemapped = oldParentId ? idMap.get(oldParentId) : undefined;
     // 父被一起复制 → 保留相对坐标（不加 OFFSET）；其他场景（根节点 / 半组孤儿）→ 加 OFFSET
     const shouldOffset = parentRemapped === undefined;
@@ -91,7 +121,8 @@ export function remapClipboardNodes(
         ? { x: node.position.x + OFFSET_X, y: node.position.y + OFFSET_Y }
         : { x: node.position.x, y: node.position.y },
       selected: true as const,
-      data: cleanData as unknown as FlowNodeData,
+      draggable: cleanData.__canEdit,
+      data: cleanData,
     };
     if (parentRemapped !== undefined) {
       result.parentId = parentRemapped;
@@ -99,7 +130,7 @@ export function remapClipboardNodes(
       delete result.parentId;
       delete (result as { extent?: unknown }).extent;
     }
-    return result as Node<FlowNodeData>;
+    return withLaneRuntime(result, user, user !== null);
   });
 }
 
@@ -125,7 +156,40 @@ function setClipboardData(nodes: Node<FlowNodeData>[]): void {
   }
 }
 
-export function useFlowClipboard() {
+/** 每次用户粘贴只生成一次 ID。React 重放更新函数时，仍按最新节点去重。 */
+export function preparePaste(
+  clipboard: Node<FlowNodeData>[],
+  user: UserPublic | null,
+  canvasWritable: boolean,
+) {
+  if (!user || !canvasWritable || !Array.isArray(clipboard) || !clipboard.length) return null;
+  const ids = allocateIds(clipboard);
+  return {
+    firstId: ids.get(clipboard[0].id)!,
+    apply(nodes: Node<FlowNodeData>[]) {
+      const names = nodes
+        .map(n => n.type === 'group' ? n.data.label || n.data.name : n.data.name)
+        .filter((s): s is string => typeof s === 'string' && s.length > 0);
+      const added = remapClipboardNodes(clipboard, names, user, ids);
+      return nodes.map(n => n.selected ? { ...n, selected: false } : n).concat(added)
+        .sort((a, b) => renderOrder(a) - renderOrder(b));
+    },
+  };
+}
+
+export function useFlowClipboard(
+  nodes: Node<FlowNodeData>[],
+  edges: Edge[],
+  saveHistory: (nodes: Node<FlowNodeData>[], edges: Edge[], source: 'paste') => void,
+) {
+  // 仅在新副本确实进入画布后记一次历史，避免延迟回调记录粘贴前的闭包快照。
+  const pendingId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!pendingId.current || !nodes.some(n => n.id === pendingId.current)) return;
+    pendingId.current = null;
+    saveHistory(nodes, edges, 'paste');
+  }, [nodes, edges, saveHistory]);
+
   // 复制节点
   const copyNodes = useCallback((selectedNodes: Node<FlowNodeData>[]) => {
     if (selectedNodes.length === 0) {
@@ -143,47 +207,14 @@ export function useFlowClipboard() {
   const pasteNodes = useCallback(
     (
       setNodes: (updater: (nodes: Node<FlowNodeData>[]) => Node<FlowNodeData>[]) => void,
-      edges: Edge[],
-      saveHistory: () => void,
+      user: UserPublic | null,
+      canvasWritable: boolean,
     ) => {
-      // 从 sessionStorage 读取剪贴板数据
-      const clipboardData = getClipboardData();
-
-      if (!clipboardData || clipboardData.length === 0) {
-        return;
-      }
-
-      // 添加新节点到画布
-      // 把 remapClipboardNodes 调用挪进 setNodes 闭包，确保 existingNames 取的是最新画布快照
-      // （连续粘贴 / 自动保存重入时避免 stale）
-      setNodes((nodes) => {
-        // 取消所有现有节点的选中状态（保留 selected 为可选，避免与 newNodes 类型冲突）
-        const updatedNodes: Node<FlowNodeData>[] = nodes.map((node) => ({
-          ...node,
-          selected: false,
-        }));
-
-        // 收集现有 name/label 用于去重（与 onAddNode/onCreateGroup 同口径）
-        const existingNames = nodes
-          .map((n) => {
-            if (n.type === 'group') {
-              return ((n.data as { label?: string }).label) || ((n.data as { name?: string }).name);
-            }
-            return (n.data as { name?: string }).name;
-          })
-          .filter((s): s is string => typeof s === 'string' && s.length > 0);
-
-        // P3B codex 二审：核心 remap 逻辑抽到 remapClipboardNodes 纯函数（便于单测）
-        const newNodes = remapClipboardNodes(clipboardData, existingNames);
-        updatedNodes.push(...newNodes);
-
-        // 保存历史记录（异步）
-        setTimeout(() => {
-          saveHistory();
-        }, 0);
-
-        return updatedNodes;
-      });
+      const paste = preparePaste(getClipboardData(), user, canvasWritable);
+      if (!paste) return false;
+      pendingId.current = paste.firstId;
+      setNodes(paste.apply);
+      return true;
     },
     [],
   );

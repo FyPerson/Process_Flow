@@ -1,224 +1,127 @@
-import { useCallback } from 'react';
-import { Node, Edge, useReactFlow } from '@xyflow/react';
-import { FlowNodeData } from '../types/flow';
+import { useCallback, useLayoutEffect, useState, useRef } from 'react';
+import { type Node, type Edge, useReactFlow } from '@xyflow/react';
+import type { FlowNodeData } from '../types/flow';
 import type { UserPublic } from '../auth/api';
-import { canEditNodeData } from '../auth/canEditNode';
+import { canMoveTargets } from '../utils/layout';
+
+type FlowNode = Node<FlowNodeData>;
+type Alignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' | 'distribute-h' | 'distribute-v';
 
 export interface UseNodeAlignmentProps {
-    setNodes: (
-        payload: Node<FlowNodeData>[] | ((nodes: Node<FlowNodeData>[]) => Node<FlowNodeData>[])
-    ) => void;
-    saveHistory: (nodes: Node<FlowNodeData>[], edges: Edge[]) => void;
-    /** P3D-2 step 3 codex 六审 high2：改用 canEditNodeData 同源判权 */
-    user: UserPublic | null;
-    canvasWritable: boolean;
+  nodes: FlowNode[];
+  edges: Edge[];
+  setNodes: (payload: FlowNode[] | ((nodes: FlowNode[]) => FlowNode[])) => void;
+  saveHistory: (nodes: FlowNode[], edges: Edge[], source?: 'explicit') => void;
+  user: UserPublic | null;
+  canvasWritable: boolean;
 }
 
-export function useNodeAlignment({ setNodes, saveHistory, user, canvasWritable }: UseNodeAlignmentProps) {
-    const { getNodes, getEdges } = useReactFlow();
+// 同一父分组内的坐标才可相互比较。选中分组时按整体移动，不重复对子节点对齐。
+function alignmentSets(nodes: FlowNode[], type: Alignment, user: UserPublic | null, writable: boolean) {
+  const excludedParents = new Set(nodes.filter((n) => n.type === 'group' &&
+    (n.hidden || n.selected || n.data.collapsed === true)).map((n) => n.id));
+  const byParent = new Map<string | undefined, FlowNode[]>();
+  for (const node of nodes) {
+    if (!node.selected || node.type === 'lane' || node.hidden ||
+        (node.type === 'group' && node.data.collapsed === true) ||
+        (node.parentId && excludedParents.has(node.parentId))) continue;
+    const peers = byParent.get(node.parentId) ?? [];
+    peers.push(node);
+    byParent.set(node.parentId, peers);
+  }
 
-    const alignNodes = useCallback(
-        (type: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' | 'distribute-h' | 'distribute-v') => {
-            const allNodes = getNodes() as Node<FlowNodeData>[];
-            const selectedNodes = allNodes.filter((n) => n.selected);
+  const min = type.startsWith('distribute-') ? 3 : 2;
+  const sets = [...byParent.values()].filter((peers) => peers.length >= min);
+  return canMoveTargets(nodes, sets.flat(), user, writable) ? sets : [];
+}
 
-            if (selectedNodes.length < 2) return;
+export function canAlignNodes(nodes: FlowNode[], user: UserPublic | null, canvasWritable: boolean) {
+  return alignmentSets(nodes, 'left', user, canvasWritable).length > 0;
+}
 
-            // P3D-2 step 3 codex 六审 high2：all-or-nothing，同源调 canEditNodeData
-            // 之前用派生字段 __canEdit，但派生链路出问题（首屏未派生/缓存陈旧）会 fail-open
-            // 与 handleDelete / useFlowOperations 同口径，不依赖派生字段
-            // 七审 M2：这里只作为"快速早退"，最终校验 + saveHistory 必须放到 setNodes 闭包内
-            // 同一份 currentNodes 语义下执行，避免竞态时写入无效历史快照
-            const hasUneditable = selectedNodes.some(
-                (n) => !canEditNodeData(n.data, user, canvasWritable),
-            );
-            if (hasUneditable) return;
+export function alignSelectedNodes(nodes: FlowNode[], type: Alignment, user: UserPublic | null, writable: boolean) {
+  const sets = alignmentSets(nodes, type, user, writable);
+  if (!sets.length) return nodes;
 
-            setNodes((currentNodes) => {
-                // 二次校验：setNodes 闭包内 currentNodes 是 React Flow 最新状态
-                // 防止异步竞态下选中态变化（拿到新 nodes 重新算权限）
-                const targets = currentNodes.filter((n) => n.selected);
-                const stillAllEditable = targets.every(
-                    (n) => canEditNodeData(n.data, user, canvasWritable),
-                );
-                if (!stillAllEditable) return currentNodes;
-                if (targets.length < 2) return currentNodes;
-                // 七审 M2：最终校验通过后立即在同一份 currentNodes + 最新 edges 上 saveHistory
-                // 不能放到入口 —— 入口拿的是 allNodes 快照，与闭包内 currentNodes 可能不一致
-                saveHistory(currentNodes, getEdges());
+  const axis = ['left', 'center', 'right', 'distribute-h'].includes(type) ? 'x' : 'y';
+  const dim = axis === 'x' ? 'width' : 'height';
+  const index = axis === 'x' ? 0 : 1;
+  const size = (n: FlowNode) => n.measured?.[dim] || n[dim] || Number(n.style?.[dim]) || 0;
+  const positions = new Map<FlowNode, number>();
+  const groups = new Map(nodes.filter(n => n.type === 'group').map(n => [n.id, n]));
 
-                let newNodes = [...currentNodes];
-                let hasChanges = false;
+  for (const peers of sets) {
+    const parentId = peers[0].parentId;
+    const parent = parentId && groups.get(parentId);
+    if (parentId && !parent) continue;
+    const limit = parent ? size(parent) : Infinity;
+    // React Flow 会把超出父边界的子节点夹回组内，但不会改写保存坐标。
+    // 同时考虑显式 extent 与父尺寸，按实际可放置范围算共同中心或等距间隔。
+    const items = peers.map(node => {
+      const extent = parent && Array.isArray(node.extent) ? node.extent : undefined;
+      const length = size(node);
+      const min = parent ? Math.max(0, extent?.[0][index] ?? 0) : -Infinity;
+      const max = Math.min(limit, extent?.[1][index] ?? Infinity) - length;
+      return { node, start: node.position[axis], length, min, max };
+    });
+    if (parent && items.some(n => n.length <= 0 || n.min > n.max)) continue;
 
-                // 计算边界
-                let minX = Infinity;
-                let maxX = -Infinity;
-                let minY = Infinity;
-                let maxY = -Infinity;
-                let avgX = 0;
-                let avgY = 0;
+    if (type === 'distribute-h' || type === 'distribute-v') {
+      items.sort((a, b) => a.start - b.start);
+      const first = items[0];
+      const start = Math.min(first.max, Math.max(first.min, first.start));
+      // 尽量保留首尾。若中间较宽的节点会越界，固定起点，统一缩小间距。
+      let minGap = 0;
+      let maxGap = Infinity;
+      for (let i = 1; i < items.length; i++) {
+        minGap = Math.max(minGap, (items[i].min - start) / i);
+        maxGap = Math.min(maxGap, (items[i].max - start) / i);
+      }
+      if (maxGap <= 0 || minGap > maxGap) continue;
+      const desired = (items[items.length - 1].start - start) / (items.length - 1);
+      const interval = Math.min(maxGap, Math.max(minGap, desired));
+      items.forEach(({ node }, i) => {
+        const value = start + interval * i;
+        if (Math.abs(node.position[axis] - value) > 0.1) positions.set(node, value);
+      });
+    } else {
+      const anchor = type === 'left' || type === 'top' ? 0 : type === 'right' || type === 'bottom' ? 1 : 0.5;
+      const min = Math.max(...items.map(n => n.min + n.length * anchor));
+      const max = Math.min(...items.map(n => n.max + n.length * anchor));
+      if (min > max) continue;
+      const desired = anchor === 0 ? Math.min(...items.map(n => n.start))
+        : anchor === 1 ? Math.max(...items.map(n => n.start + n.length))
+        : items.reduce((sum, n) => sum + n.start + n.length / 2, 0) / items.length;
+      const target = Math.min(max, Math.max(min, desired));
+      for (const { node, length } of items) {
+        const value = target - length * anchor;
+        if (node.position[axis] !== value) positions.set(node, value);
+      }
+    }
+  }
 
-                targets.forEach((n) => {
-                    const w = n.measured?.width || n.width || 0;
-                    const h = n.measured?.height || n.height || 0;
-                    const x = n.position.x;
-                    const y = n.position.y;
+  if (!positions.size) return nodes;
+  return nodes.map((node) => {
+    const value = positions.get(node);
+    return value === undefined ? node : { ...node, position: { ...node.position, [axis]: value } };
+  });
+}
 
-                    minX = Math.min(minX, x);
-                    maxX = Math.max(maxX, x + w);
-                    minY = Math.min(minY, y);
-                    maxY = Math.max(maxY, y + h);
+export function useNodeAlignment({ nodes, edges, setNodes, saveHistory, user, canvasWritable }: UseNodeAlignmentProps) {
+  const { getNodes } = useReactFlow<FlowNode, Edge>();
+  const [request, mark] = useState<{before: FlowNode[]} | null>(null);
+  const consumed = useRef(request);
+  useLayoutEffect(() => {
+    if (!request || consumed.current === request) return;
+    consumed.current = request;
+    if (nodes !== request.before) saveHistory(nodes, edges, 'explicit');
+  }, [request, nodes, edges, saveHistory]);
 
-                    // Center points
-                    avgX += x + w / 2;
-                    avgY += y + h / 2;
-                });
+  const alignNodes = useCallback((type: Alignment) => {
+    if (!alignmentSets(getNodes(), type, user, canvasWritable).length) return;
+    mark({before: nodes});
+    setNodes(current => alignSelectedNodes(current, type, user, canvasWritable));
+  }, [getNodes, nodes, setNodes, user, canvasWritable]);
 
-                avgX /= targets.length;
-                avgY /= targets.length;
-
-                // 执行对齐
-                switch (type) {
-                    case 'left':
-                        newNodes = newNodes.map((n) => {
-                            if (n.selected) {
-                                if (n.position.x !== minX) {
-                                    hasChanges = true;
-                                    return { ...n, position: { ...n.position, x: minX } };
-                                }
-                            }
-                            return n;
-                        });
-                        break;
-                    case 'right':
-                        newNodes = newNodes.map((n) => {
-                            if (n.selected) {
-                                const w = n.measured?.width || n.width || 0;
-                                const newX = maxX - w;
-                                if (n.position.x !== newX) {
-                                    hasChanges = true;
-                                    return { ...n, position: { ...n.position, x: newX } };
-                                }
-                            }
-                            return n;
-                        });
-                        break;
-                    case 'center': // 水平居中
-                        newNodes = newNodes.map((n) => {
-                            if (n.selected) {
-                                const w = n.measured?.width || n.width || 0;
-                                const newX = avgX - w / 2;
-                                if (n.position.x !== newX) {
-                                    hasChanges = true;
-                                    return { ...n, position: { ...n.position, x: newX } };
-                                }
-                            }
-                            return n;
-                        });
-                        break;
-
-                    case 'top':
-                        newNodes = newNodes.map((n) => {
-                            if (n.selected) {
-                                if (n.position.y !== minY) {
-                                    hasChanges = true;
-                                    return { ...n, position: { ...n.position, y: minY } };
-                                }
-                            }
-                            return n;
-                        });
-                        break;
-                    case 'bottom':
-                        newNodes = newNodes.map((n) => {
-                            if (n.selected) {
-                                const h = n.measured?.height || n.height || 0;
-                                const newY = maxY - h;
-                                if (n.position.y !== newY) {
-                                    hasChanges = true;
-                                    return { ...n, position: { ...n.position, y: newY } };
-                                }
-                            }
-                            return n;
-                        });
-                        break;
-                    case 'middle': // 垂直居中
-                        newNodes = newNodes.map((n) => {
-                            if (n.selected) {
-                                const h = n.measured?.height || n.height || 0;
-                                const newY = avgY - h / 2;
-                                if (n.position.y !== newY) {
-                                    hasChanges = true;
-                                    return { ...n, position: { ...n.position, y: newY } };
-                                }
-                            }
-                            return n;
-                        });
-                        break;
-
-                    case 'distribute-h': // 水平等间距
-                        {
-                            // 按 x 坐标排序
-                            const sorted = [...targets].sort((a, b) => a.position.x - b.position.x);
-                            if (sorted.length < 3) break; // 至少3个点才有多余空隙
-
-                            const first = sorted[0];
-                            const last = sorted[sorted.length - 1];
-                            const totalDist = last.position.x - first.position.x;
-                            const interval = totalDist / (sorted.length - 1);
-
-                            const newPositions = new Map<string, number>();
-                            sorted.forEach((n, i) => {
-                                newPositions.set(n.id, first.position.x + interval * i);
-                            });
-
-                            newNodes = newNodes.map(n => {
-                                if (newPositions.has(n.id)) {
-                                    const newX = newPositions.get(n.id)!;
-                                    if (Math.abs(n.position.x - newX) > 0.1) {
-                                        hasChanges = true;
-                                        return { ...n, position: { ...n.position, x: newX } };
-                                    }
-                                }
-                                return n;
-                            });
-                        }
-                        break;
-
-                    case 'distribute-v': // 垂直等间距
-                        {
-                            // 按 y 坐标排序
-                            const sorted = [...targets].sort((a, b) => a.position.y - b.position.y);
-                            if (sorted.length < 3) break;
-
-                            const first = sorted[0];
-                            const last = sorted[sorted.length - 1];
-                            const totalDist = last.position.y - first.position.y;
-                            const interval = totalDist / (sorted.length - 1);
-
-                            const newPositions = new Map<string, number>();
-                            sorted.forEach((n, i) => {
-                                newPositions.set(n.id, first.position.y + interval * i);
-                            });
-
-                            newNodes = newNodes.map(n => {
-                                if (newPositions.has(n.id)) {
-                                    const newY = newPositions.get(n.id)!;
-                                    if (Math.abs(n.position.y - newY) > 0.1) {
-                                        hasChanges = true;
-                                        return { ...n, position: { ...n.position, y: newY } };
-                                    }
-                                }
-                                return n;
-                            });
-                        }
-                        break;
-                }
-
-                return hasChanges ? newNodes : currentNodes;
-            });
-        },
-        [getNodes, getEdges, setNodes, saveHistory, user, canvasWritable]
-    );
-
-    return { alignNodes };
+  return { alignNodes };
 }

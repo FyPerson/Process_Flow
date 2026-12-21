@@ -1,45 +1,62 @@
 import dagre from 'dagre';
-import { Node, Edge, Position } from '@xyflow/react';
+import { Position, type Edge, type Node } from '@xyflow/react';
+import type { UserPublic } from '../auth/api';
+import { canEditNodeData } from '../auth/canEditNode';
+import type { FlowNodeData } from '../types/flow';
 
-const dagreGraph = new dagre.graphlib.Graph();
-dagreGraph.setDefaultEdgeLabel(() => ({}));
+type FlowNode = Node<FlowNodeData>;
 
-export const getLayoutedNodes = <T extends Node>(nodes: T[], edges: Edge[], direction = 'TB') => {
-  const isHorizontal = direction === 'LR';
-  dagreGraph.setGraph({ rankdir: direction });
+// 分组移动时也会带动子节点。混合作者的分组不能借自动布局或对齐移动他人节点。
+export function canMoveTargets(
+  nodes: FlowNode[],
+  targets: FlowNode[],
+  user: UserPublic | null,
+  canvasWritable: boolean,
+): boolean {
+  const editable = (n: FlowNode) => canEditNodeData(n.data, user, canvasWritable);
+  if (!targets.length || !targets.every(editable)) return false;
+  const groups = new Set(targets.filter((n) => n.type === 'group').map((n) => n.id));
+  return nodes.every((n) => !n.parentId || !groups.has(n.parentId) || editable(n));
+}
 
-  nodes.forEach((node) => {
-    // Use node style width/height if available, otherwise default
-    const width = (node.style?.width as number) || 150;
-    const height = (node.style?.height as number) || 50;
-    dagreGraph.setNode(node.id, { width, height });
-  });
+// 只给可见顶层节点计算绝对坐标，展开的分组按整体移动，子节点保持相对坐标。
+function isLayoutTarget(node: Node): boolean {
+  return node.type !== 'lane' && !node.parentId && !node.hidden &&
+    !(node.type === 'group' && node.data.collapsed === true);
+}
 
-  edges.forEach((edge) => {
-    dagreGraph.setEdge(edge.source, edge.target);
-  });
+export function canLayoutNodes(nodes: FlowNode[], user: UserPublic | null, canvasWritable: boolean) {
+  return canMoveTargets(nodes, nodes.filter(isLayoutTarget), user, canvasWritable);
+}
 
-  dagre.layout(dagreGraph);
+export function getLayoutedNodes<T extends Node>(nodes: T[], edges: Edge[], direction = 'TB'): T[] {
+  const targets = nodes.filter(isLayoutTarget);
+  if (!targets.length) return nodes;
 
-  const layoutedNodes = nodes.map((node) => {
-    const nodeWithPosition = dagreGraph.node(node.id);
-    const width = (node.style?.width as number) || 150;
-    const height = (node.style?.height as number) || 50;
+  // Graph 保存节点和边，每次重建以免切换页签后仍受上一张图影响。
+  const graph = new dagre.graphlib.Graph();
+  graph.setDefaultEdgeLabel(() => ({}));
+  graph.setGraph({ rankdir: direction });
+  const ids = new Set(targets.map((node) => node.id));
+  for (const node of targets) {
+    const width = node.measured?.width || node.width || Number(node.style?.width) || 150;
+    const height = node.measured?.height || node.height || Number(node.style?.height) || 50;
+    graph.setNode(node.id, { width, height });
+  }
+  for (const edge of edges) {
+    if (ids.has(edge.source) && ids.has(edge.target)) graph.setEdge(edge.source, edge.target);
+  }
+  dagre.layout(graph);
 
-    const newNode = {
+  const horizontal = direction === 'LR';
+  return nodes.map((node) => {
+    if (!ids.has(node.id)) return node;
+    const { x, y, width, height } = graph.node(node.id);
+    return {
       ...node,
-      targetPosition: isHorizontal ? Position.Left : Position.Top,
-      sourcePosition: isHorizontal ? Position.Right : Position.Bottom,
-      // We are shifting the dagre node position (anchor=center center) to the top left
-      // so it matches the React Flow node anchor point (top left).
-      position: {
-        x: nodeWithPosition.x - width / 2,
-        y: nodeWithPosition.y - height / 2,
-      },
+      targetPosition: horizontal ? Position.Left : Position.Top,
+      sourcePosition: horizontal ? Position.Right : Position.Bottom,
+      position: { x: x - width / 2, y: y - height / 2 },
     };
-
-    return newNode;
   });
-
-  return layoutedNodes;
-};
+}

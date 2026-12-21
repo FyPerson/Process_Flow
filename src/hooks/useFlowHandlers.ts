@@ -1,4 +1,4 @@
-import { useCallback, useRef, useLayoutEffect } from 'react';
+import { useCallback, useRef, useLayoutEffect, useState } from 'react';
 import {
     Node,
     Edge,
@@ -35,7 +35,7 @@ interface UseFlowHandlersProps {
     setSelectedElement: React.Dispatch<React.SetStateAction<{ type: 'node'; data: FlowNodeData; node?: Node<FlowNodeData> } | { type: 'edge'; data: Edge } | null>>;
     showPanel: boolean;
     setShowPanel: React.Dispatch<React.SetStateAction<boolean>>;
-    saveHistory: (nodes: Node<FlowNodeData>[], edges: Edge[]) => void;
+    saveHistory: (nodes: Node<FlowNodeData>[], edges: Edge[], source?: 'explicit') => void;
     triggerAutoSave: (newNodes?: Node<FlowNodeData>[], newEdges?: Edge[]) => void;
     isUndoRedoRef: React.MutableRefObject<boolean>;
     isDraggingRef: React.MutableRefObject<boolean>;
@@ -83,17 +83,19 @@ export function useFlowHandlers({
     // 这里反推回来供 canEditNodeData 用 —— 不要让此处再独立计算 canvasWritable，否则破坏单一口径。
     const canvasWritable = !readOnly;
     // 使用同一次渲染提交的节点和连线。自动保存由 FlowCanvas 的 onDataChange 处理。
-    const pendingEditId = useRef<string | null>(null);
+    // 即使相同值或权限复核拒绝让节点不变，编辑意图也会在这次提交被消费。
+    const [edit, markEdit] = useState<{ id: string } | null>(null);
+    const consumed = useRef(edit);
     const previousNodes = useRef(nodes);
     useLayoutEffect(() => {
         const before = previousNodes.current;
         previousNodes.current = nodes;
-        const id = pendingEditId.current;
-        pendingEditId.current = null;
-        if (!isUndoRedoRef.current && id !== null && hasCommittedEdit(before, nodes, id)) {
-            saveHistory(nodes, edges);
+        if (!edit || consumed.current === edit) return;
+        consumed.current = edit;
+        if (hasCommittedEdit(before, nodes, edit.id)) {
+            saveHistory(nodes, edges, 'explicit');
         }
-    }, [nodes, edges, saveHistory, isUndoRedoRef]);
+    }, [nodes, edges, saveHistory, edit]);
 
     // Ctrl 混选时，React Flow 会同时上报所有选中节点的位移。
     // 只有从标题起拖才移动该条泳道，也不让它带走上层节点。
@@ -137,7 +139,7 @@ export function useFlowHandlers({
             for (const change of filteredChanges) {
                 if (change.type === 'dimensions' && change.resizing === false &&
                     nodes.some(n => n.id === change.id && n.type === 'lane')) {
-                    pendingEditId.current = change.id;
+                    markEdit({ id: change.id });
                 }
             }
             onNodesChange(filteredChanges);
@@ -459,12 +461,12 @@ export function useFlowHandlers({
             // 系统现状仅接受单独的补丁。面板按 id 从 allNodes 读取最新值，无需回写点击时的快照。
             if ('systemStatus' in dataUpdates) {
                 if (updatedStyle || Object.keys(dataUpdates).length !== 1) return;
-                pendingEditId.current = nodeId;
+                markEdit({ id: nodeId });
                 setNodes((current) => applySystemStatus(current, nodeId, dataUpdates.systemStatus, user, canvasWritable));
                 return;
             }
             if (targetNode.type === 'lane') {
-                pendingEditId.current = nodeId;
+                markEdit({ id: nodeId });
                 setNodes((current) => updateLane(current, nodeId, dataUpdates, updatedStyle, user, canvasWritable));
                 return;
             }

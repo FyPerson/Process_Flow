@@ -26,6 +26,8 @@ import { canEditNodeData, canDeleteNodeData } from '../../auth/canEditNode';
 import { CustomNode } from '../CustomNode';
 import { GroupNode } from '../GroupNode';
 import { TextNode } from '../TextNode';
+import { canLayoutNodes } from '../../utils/layout';
+import { pickNodesForNewGroup } from '../../hooks/groupMembership';
 import { LaneNode } from '../LaneNode';
 import { renderOrder } from '../../hooks/laneInteractions';
 import DraggableEdge from '../DraggableEdge';
@@ -36,7 +38,7 @@ import { useFlowClipboard } from '../../hooks/useFlowClipboard';
 import { useAutoSave } from '../../hooks/useAutoSave';
 import { useFlowHandlers } from '../../hooks/useFlowHandlers';
 import { useFlowOperations } from '../../hooks/useFlowOperations';
-import { useNodeAlignment } from '../../hooks/useNodeAlignment';
+import { canAlignNodes, useNodeAlignment } from '../../hooks/useNodeAlignment';
 import { AlignmentToolbar } from './AlignmentToolbar';
 import { CanvasTabBar } from '../CanvasTabBar';
 import './styles.css';
@@ -208,7 +210,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   const dragHistoryTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isDraggingRef = useRef(false);
 
-  const { copyNodes: clipboardCopyNodes, pasteNodes: clipboardPasteNodes } = useFlowClipboard();
+  const { copyNodes: clipboardCopyNodes, pasteNodes: clipboardPasteNodes } = useFlowClipboard(nodes, edges, saveHistory);
 
   // 使用自动保存 Hook（2秒后自动保存）
   // 注意：disableLocalStorage=true，因为多画布模式下保存由 useMultiCanvas 处理
@@ -223,7 +225,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
 
   // 使用节点对齐 Hook
   // P3D-2 step 3 codex 六审 high2：传 user/canvasWritable 让 alignNodes 同源调 canEditNodeData
-  const { alignNodes } = useNodeAlignment({ setNodes, saveHistory, user, canvasWritable: !readOnly });
+  const { alignNodes } = useNodeAlignment({ nodes, edges, setNodes, saveHistory, user, canvasWritable: !readOnly });
 
   // 当 nodes/edges 变化时通知父组件（用于多画布数据同步）
   const onDataChangeRef = useRef(onDataChange);
@@ -563,14 +565,8 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
 
   // 包装 pasteNodes 以传入需要的参数
   const pasteNodes = useCallback(() => {
-    clipboardPasteNodes(setNodes, edges, () => {
-      saveHistory(nodes, edges);
-    });
-    // 触发自动保存
-    setTimeout(() => {
-      triggerAutoSave();
-    }, 0);
-  }, [clipboardPasteNodes, setNodes, edges, saveHistory, nodes, triggerAutoSave]);
+    clipboardPasteNodes(setNodes, user, !readOnly);
+  }, [clipboardPasteNodes, setNodes, user, readOnly]);
 
   // 使用 useFlowHandlers Hook
   const {
@@ -615,6 +611,8 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   // 注意：onSave/onExport/onImport 阶段 2 P2H 起不再使用（左侧旧按钮已删）
   const {
     onAddNode,
+    onAddLane,
+    onLayout,
     onCreateGroup,
     onUngroup,
     onRemoveFromGroup,
@@ -869,7 +867,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
       if ((e.ctrlKey || e.metaKey) && e.key === 'g' && !e.shiftKey) {
         if (readOnly) { e.preventDefault(); return; }
         e.preventDefault();
-        const selectedNodes = getNodes().filter((n) => n.selected && n.type !== 'group' && !n.parentId);
+        const selectedNodes = pickNodesForNewGroup(getNodes());
         if (selectedNodes.length === 0) {
           alert('请先选择至少 1 个节点来创建分组');
           return;
@@ -925,8 +923,9 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   }, [readOnly, undo, redo, copyNodes, pasteNodes, onCreateGroup, handleUngroup, selectedElement, handleDelete, onDuplicateSheet, activeSheetId, getNodes, user]);
 
   // Determine alignment toolbar visibility (when more than 1 node is selected)
-  const showAlignmentToolbar = nodes.filter((n) => n.selected).length > 1;
+  const showAlignmentToolbar = canAlignNodes(nodes, user, !readOnly);
 
+  const canLayout = canLayoutNodes(nodes, user, !readOnly);
   // 侧边栏折叠状态
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
@@ -1034,6 +1033,18 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
                   <span className="btn-icon">↷</span>
                   {!isSidebarCollapsed && <span className="btn-text">重做</span>}
                 </button>
+                <button className="control-btn" aria-label="自动布局" disabled={!canLayout}
+                  onClick={() => onLayout()}
+                  title={canLayout ? '自动布局不考虑泳道，可能改变节点归属' : '需要可编辑的顶层节点和完整编辑权限'}>
+                  <span className="btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="8" y="2" width="8" height="5" rx="1" />
+                      <path d="M12 7v5M5 17v-5h14v5" />
+                      <rect x="2" y="17" width="6" height="5" rx="1" /><rect x="16" y="17" width="6" height="5" rx="1" />
+                    </svg>
+                  </span>
+                  {!isSidebarCollapsed && <span className="btn-text">自动布局</span>}
+                </button>
                 <button className="control-btn" onClick={handleDelete} title="删除选中元素 (Delete / Backspace)，无删除权限的节点会被跳过">
                   <span className="btn-icon">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -1107,6 +1118,18 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
                     </svg>
                   </span>
                   {!isSidebarCollapsed && <span className="btn-text">文本框</span>}
+                </button>
+                <button className="control-btn btn-node" title="添加泳道" aria-label="添加泳道"
+                  onClick={event => {
+                    const sidebar = event.currentTarget.closest('.flow-sidebar')!.getBoundingClientRect();
+                    onAddLane({ x: sidebar.right + 24, y: sidebar.top + 24 });
+                  }}>
+                  <span className="btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 8h20M9 8v13M15 8v13" />
+                    </svg>
+                  </span>
+                  {!isSidebarCollapsed && <span className="btn-text">添加泳道</span>}
                 </button>
               </div>
 

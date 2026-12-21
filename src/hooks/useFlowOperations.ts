@@ -1,7 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createLane } from '../utils/lanes';
+import { renderOrder } from './laneInteractions';
 import { Node, Edge, MarkerType, XYPosition, FitView, useReactFlow } from '@xyflow/react';
 import { FlowNodeData, FlowDefinition } from '../types/flow';
-import { getLayoutedNodes } from '../utils/layout';
+import { canLayoutNodes, getLayoutedNodes } from '../utils/layout';
 import {
     saveVersion,
     exportToFile,
@@ -13,7 +15,7 @@ import {
 import { getUniqueName } from '../utils/uniqueName';
 import { newNodeId, newGroupId } from '../utils/ids';
 import { canEditNodeData } from '../auth/canEditNode';
-import { planAddToGroup, pickNodesForNewGroup } from './groupMembership';
+import { planAddToGroup, pickNodesForNewGroup, planCreateGroup } from './groupMembership';
 import type { UserPublic } from '../auth/api';
 
 interface UseFlowOperationsProps {
@@ -22,7 +24,7 @@ interface UseFlowOperationsProps {
     setNodes: React.Dispatch<React.SetStateAction<Node<FlowNodeData>[]>>;
     setEdges: React.Dispatch<React.SetStateAction<Edge[]>>;
     screenToFlowPosition: (position: XYPosition) => XYPosition;
-    saveHistory: (nodes: Node<FlowNodeData>[], edges: Edge[]) => void;
+    saveHistory: (nodes: Node<FlowNodeData>[], edges: Edge[], source?: 'explicit') => void;
     triggerAutoSave: () => void;
     getFlowData: () => FlowDefinition;
     fitView: FitView<Node<FlowNodeData>>;
@@ -46,6 +48,27 @@ export function useFlowOperations({
     user,
     canvasWritable,
 }: UseFlowOperationsProps) {
+
+    const { getNodes, getEdges, getNodesBounds } = useReactFlow<Node<FlowNodeData>, Edge>();
+
+    // 新建、自动布局及建组共用提交后的快照，避免把状态更新函数的中间结果压入历史。
+    const [planned, markPlanned] = useState<{ id?: string; before: Node<FlowNodeData>[] } | null>(null);
+    const consumed = useRef(planned);
+    useLayoutEffect(() => {
+        if (!planned || consumed.current === planned) return;
+        consumed.current = planned;
+        if (planned.before === nodes || (planned.id && !nodes.some(n => n.id === planned.id))) return;
+        saveHistory(nodes, edges, 'explicit');
+    }, [planned, nodes, edges, saveHistory]);
+
+    const onAddLane = useCallback((origin: XYPosition) => {
+        if (!user || !canvasWritable) return;
+        const id = newNodeId();
+        const position = screenToFlowPosition(origin);
+        markPlanned({ id, before: nodes });
+        setNodes(current => [...current, createLane(current, id, position, user)]
+            .sort((a, b) => renderOrder(a) - renderOrder(b)));
+    }, [user, canvasWritable, nodes, screenToFlowPosition, setNodes]);
 
     // 添加节点
     const onAddNode = useCallback(
@@ -173,21 +196,25 @@ export function useFlowOperations({
         [nodes, setNodes, screenToFlowPosition, edges, saveHistory, triggerAutoSave],
     );
 
-    // 自动布局
+    // 自动布局只影响可编辑的顶层节点。按钮显隐不能代替写入时的权限检查。
     const onLayout = useCallback(
-        async (direction: 'TB' | 'LR' = 'TB') => {
-            try {
-                const layoutedNodes = await getLayoutedNodes(nodes, edges, direction);
-                setNodes([...layoutedNodes]);
-
-                setTimeout(() => {
-                    fitView({ padding: 0.2, duration: 400 });
-                }, 100);
-            } catch (error) {
-                console.error('布局失败:', error);
-            }
+        (direction: 'TB' | 'LR' = 'TB') => {
+            if (!canLayoutNodes(getNodes(), user, canvasWritable)) return;
+            const currentEdges = getEdges();
+            markPlanned({ before: nodes });
+            setNodes((current) => {
+                if (!canLayoutNodes(current, user, canvasWritable)) return current;
+                try {
+                    return getLayoutedNodes(current, currentEdges, direction);
+                } catch (error) {
+                    console.error('布局失败:', error);
+                    return current;
+                }
+            });
+            // React Flow 将 fitView 排在下一轮节点更新后执行。
+            void fitView({ padding: 0.2, duration: 400 });
         },
-        [nodes, edges, setNodes, fitView],
+        [getNodes, getEdges, setNodes, fitView, nodes, user, canvasWritable],
     );
 
     // 保存功能
@@ -345,106 +372,19 @@ export function useFlowOperations({
         }
     }, [setNodes, setEdges, saveHistory]);
 
-    const { addNodes, getNodes, getNodesBounds } = useReactFlow<Node<FlowNodeData>, Edge>();
-
-    // 创建分组（将选中节点打包成分组）
+    // 新建分组与快捷键共用目标筛选。最终判权、包围盒和相对坐标只看同一批成员。
     const onCreateGroup = useCallback(() => {
-        // 获取当前最新节点状态，而非依赖闭包
-        const currentNodes = getNodes();
-        const selectedNodes = pickNodesForNewGroup(currentNodes);
-
-        if (selectedNodes.length < 1) {
+        const targets = pickNodesForNewGroup(getNodes());
+        if (!targets.length) {
             alert('请先选择至少 1 个节点来创建分组');
             return;
         }
+        if (!targets.every((n) => canEditNodeData(n.data, user, canvasWritable))) return;
 
-        // P3D-2 step 3 codex 六审 high1：all-or-nothing gate
-        // 选中集合里任一节点不可编辑 → 整体拒绝（避免普通用户把别人节点拖进自己的新分组）
-        // 与 handleDelete / useNodeAlignment 同口径，直接调 canEditNodeData 不依赖 __canEdit 派生字段
-        const hasUneditable = selectedNodes.some(
-            (n) => !canEditNodeData(n.data, user, canvasWritable),
-        );
-        if (hasUneditable) return;
-
-        // 使用 React Flow 提供的工具计算准确的包围盒
-        const bounds = getNodesBounds(selectedNodes);
-
-        const padding = 20;
-        const headerHeight = 40;
-
-        // 创建分组节点
         const groupId = newGroupId();
-
-        const existingNames = currentNodes.map((n) => {
-            if (n.type === 'group') {
-                return (n.data as any).label || (n.data as any).name;
-            }
-            return (n.data as any).name;
-        }).filter(Boolean);
-        const uniqueLabel = getUniqueName('新分组', existingNames);
-
-        const groupNode: Node<FlowNodeData> = {
-            id: groupId,
-            type: 'group',
-            position: {
-                x: bounds.x - padding,
-                y: bounds.y - padding - headerHeight,
-            },
-            style: {
-                width: bounds.width + padding * 2,
-                height: bounds.height + padding * 2 + headerHeight,
-            },
-            data: {
-                id: groupId,
-                label: uniqueLabel,
-                color: '#3b82f6',
-                name: uniqueLabel,
-                type: 'group',
-                expandable: false,
-                // P3D-1：本地新增分组标记
-                __localNew: true,
-            },
-            zIndex: -1,
-        };
-
-        const selectedNodeIds = new Set(selectedNodes.map(n => n.id));
-
-        // 单次原子更新：同时添加分组节点和更新子节点
-        // 关键：将分组节点放在数组开头，确保 React Flow 能正确识别父子关系
-
-        // 计算最终节点列表
-        const updatedChildNodes = currentNodes.map((node) => {
-            if (selectedNodeIds.has(node.id)) {
-                const relativePos = {
-                    x: node.position.x - groupNode.position.x,
-                    y: node.position.y - groupNode.position.y,
-                };
-
-                // 更新被选中的节点：设置 parentId、相对坐标和 extent
-                return {
-                    ...node,
-                    parentId: groupId,
-                    extent: 'parent' as 'parent', // 类型断言：告诉 TypeScript 这是字面量类型
-                    position: relativePos,
-                    selected: false,
-                };
-            }
-            // 清除其他节点的选中状态
-            return { ...node, selected: false };
-        });
-
-        // 将分组节点插入到数组开头，确保在子节点之前
-        const finalNodes = [groupNode, ...updatedChildNodes];
-
-        setNodes(finalNodes);
-        saveHistory(finalNodes, edges);
-
-        // 触发自动保存
-        setTimeout(() => {
-            triggerAutoSave();
-        }, 0);
-
-    }, [getNodes, setNodes, triggerAutoSave, getNodesBounds, edges, saveHistory, user, canvasWritable]);
+        markPlanned({ id: groupId, before: nodes });
+        setNodes(current => planCreateGroup(current, groupId, getNodesBounds, user, canvasWritable));
+    }, [getNodes, setNodes, getNodesBounds, nodes, user, canvasWritable]);
 
     // 解散分组
     const onUngroup = useCallback(
@@ -601,6 +541,7 @@ export function useFlowOperations({
 
     return {
         onAddNode,
+        onAddLane,
         onLayout,
         onSave,
         onExport,

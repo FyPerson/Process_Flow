@@ -11,10 +11,11 @@
 //
 // 关键不变量（方案 §6「文本框入组」回归）：权限检查与实际更新使用**同一目标集合**。
 
-import type { Node } from '@xyflow/react';
+import type { Node, Rect } from '@xyflow/react';
 import type { FlowNodeData } from '../types/flow';
 import type { UserPublic } from '../auth/api';
 import { canEditNodeData } from '../auth/canEditNode';
+import { getUniqueName } from '../utils/uniqueName';
 
 /** 可被加入分组的运行时节点类型（S0：custom + text；泳道 lane 在 S3 起不在此列） */
 const GROUPABLE_RUNTIME_TYPES: ReadonlySet<string> = new Set(['custom', 'text']);
@@ -23,9 +24,56 @@ export function isGroupableNode(node: Pick<Node<FlowNodeData>, 'type'>): boolean
   return GROUPABLE_RUNTIME_TYPES.has(node.type ?? '');
 }
 
-/** 新建分组：取「选中、非分组、无父」的节点（文本框不排除，现状不变） */
+/** 新建分组与加入已有分组共用类型白名单，泳道不能成为分组成员。 */
 export function pickNodesForNewGroup(nodes: Node<FlowNodeData>[]): Node<FlowNodeData>[] {
-  return nodes.filter((n) => n.selected && n.type !== 'group' && !n.parentId);
+  return nodes.filter((n) => n.selected && isGroupableNode(n) && !n.parentId);
+}
+
+export function planCreateGroup(
+  nodes: Node<FlowNodeData>[],
+  groupId: string,
+  boundsOf: (targets: Node<FlowNodeData>[]) => Rect,
+  user: UserPublic | null,
+  canvasWritable: boolean,
+): Node<FlowNodeData>[] {
+  const targets = pickNodesForNewGroup(nodes);
+  if (!targets.length || !targets.every((n) => canEditNodeData(n.data, user, canvasWritable))) return nodes;
+
+  const bounds = boundsOf(targets);
+  const padding = 20;
+  const headerHeight = 40;
+  const names = nodes.map((n) =>
+    n.type === 'group' && typeof n.data.label === 'string' ? n.data.label : n.data.name);
+  const label = getUniqueName('新分组', names);
+  const group: Node<FlowNodeData> = {
+    id: groupId,
+    type: 'group',
+    position: { x: bounds.x - padding, y: bounds.y - padding - headerHeight },
+    style: { width: bounds.width + padding * 2, height: bounds.height + padding * 2 + headerHeight },
+    data: {
+      id: groupId, type: 'group', name: label, label, color: '#3b82f6',
+      expandable: false, __localNew: true,
+    },
+    zIndex: -1,
+  };
+
+  // 只修改已判权成员的归属。和原行为一致，清掉旧组及其他非成员的选中态，
+  // 防止下一次 Delete 误删旧组。泳道完全不参与建组。
+  const members = new Set(targets);
+  const next = nodes.map((node) => {
+    if (node.type === 'lane') return node;
+    if (!members.has(node)) return node.selected ? { ...node, selected: false } : node;
+    return {
+      ...node,
+      parentId: groupId,
+      extent: 'parent' as const,
+      position: { x: node.position.x - group.position.x, y: node.position.y - group.position.y },
+      selected: false,
+    };
+  });
+  // React Flow 要求父先于子，已有泳道仍排在分组之前。
+  next.splice(nodes.findIndex((n) => n.type !== 'lane'), 0, group);
+  return next;
 }
 
 /**
@@ -45,7 +93,7 @@ export function planAddToGroup(
   canvasWritable: boolean,
 ): Node<FlowNodeData>[] | null {
   const groupNode = nodes.find((n) => n.id === groupId);
-  if (!groupNode) return null;
+  if (!groupNode || groupNode.type !== 'group') return null;
 
   if (!canEditNodeData(groupNode.data, user, canvasWritable)) return null;
 
