@@ -7,6 +7,8 @@ import { canEditNodeData } from '../../auth/canEditNode';
 import { formatCreatorName } from '../../auth/formatCreatorName';
 import { ScreenshotViewer } from '../ScreenshotViewer';
 import { PageSelector, PageOption } from '../PageSelector';
+import { Banner } from '../ui';
+import { computeCompensatedCenter } from '../FlowCanvas/quickSearchUtils';
 import { NodePropertiesPanel } from './NodePropertiesPanel';
 import { EdgePropertiesPanel } from './EdgePropertiesPanel';
 import { GroupPropertiesPanel, GroupUpdateParams } from './GroupPropertiesPanel';
@@ -275,13 +277,42 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
     ? allNodes.filter((n) => n.parentId === selectedElement.data.id)
     : [];
 
-  // 获取面板标题
+  // 获取面板标题与副标题
   const getPanelTitle = () => {
     if (isGroupNode) return '分组属性';
     if (isTextNode) return '文本框';
     if (isLaneNode) return '泳道属性';
     if (isNode) return '节点属性';
     return '连线属性';
+  };
+
+  const getPanelSubtitle = () => {
+    if (isNode && currentNode) {
+      const d = currentNode.data as FlowNodeData & { label?: string };
+      return d.name || d.label || currentNode.id;
+    }
+    if (!isNode && selectedElement.type === 'edge') {
+      const edgeLabel = typeof selectedElement.data.label === 'string' ? selectedElement.data.label : '';
+      return edgeLabel || selectedElement.data.id;
+    }
+    return '';
+  };
+
+  const handleLocateNode = () => {
+    if (!currentNode) return;
+    const nodeCenter = absoluteCenter(currentNode, allNodes);
+    const zoom = getZoom();
+    const rawPanelW = parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue('--detail-panel-width').trim(),
+    );
+    const panelWidth = Number.isFinite(rawPanelW) && rawPanelW > 0 ? rawPanelW : 360;
+    const target = computeCompensatedCenter({
+      nodeCenter,
+      targetZoom: zoom,
+      panelVisible: visible,
+      panelWidth,
+    });
+    setCenter(target.x, target.y, { zoom, duration: 500 });
   };
 
   return (
@@ -302,63 +333,111 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
 
       <div className={`detail-panel ${visible ? 'visible' : ''}`}>
         <div className="panel-header">
-          <h3 className="panel-title">{getPanelTitle()}</h3>
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div className="panel-header-main">
+            <span className="panel-header-icon" aria-hidden="true">
+              {isLaneNode ? (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="2" y="3" width="20" height="18" rx="2" />
+                  <path d="M2 8h20M9 8v13M15 8v13" />
+                </svg>
+              ) : isGroupNode ? (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="3" y="4" width="18" height="16" rx="2" strokeDasharray="3 2" />
+                  <rect x="7" y="9" width="10" height="6" rx="1" />
+                </svg>
+              ) : isTextNode ? (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <path d="M4 7V5h16v2M12 5v14M8 19h8" strokeLinecap="round" />
+                </svg>
+              ) : isNode ? (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="3" y="6" width="18" height="12" rx="2" />
+                </svg>
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M4 12h16M15 7l5 5-5 5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </span>
+            <div className="panel-header-titles">
+              <h3 className="panel-title">{getPanelTitle()}</h3>
+              {getPanelSubtitle() && (
+                <div className="panel-subtitle" title={getPanelSubtitle()}>
+                  {getPanelSubtitle()}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="panel-header-actions">
             {isNode && (
               <button
+                type="button"
                 className="locate-btn"
-                onClick={() => {
-                  if (currentNode) {
-                    const { x, y } = absoluteCenter(currentNode, allNodes);
-                    const zoom = getZoom();
-                    setCenter(x, y, { zoom, duration: 1000 });
-                  }
-                }}
+                onClick={handleLocateNode}
                 title="定位到当前节点"
+                aria-label="定位到当前节点"
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   <path d="M12 16C14.2091 16 16 14.2091 16 12C16 9.79086 14.2091 8 12 8C9.79086 8 8 9.79086 8 12C8 14.2091 9.79086 16 12 16Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                  <path d="M12 2V5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                  <path d="M12 19V22" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                  <path d="M2 12H5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                  <path d="M19 12H22" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M12 2V5M12 19V22M2 12H5M19 12H22" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </button>
             )}
-            <button className="close-btn" onClick={onClose}>×</button>
+            <button
+              type="button"
+              className="close-btn"
+              onClick={onClose}
+              title="关闭面板"
+              aria-label="关闭面板"
+            >
+              ×
+            </button>
           </div>
         </div>
 
-        <div className="panel-content">
-          {/* P3D-2 step 4：节点级权限横幅（保留在所有 tab 上方，仅 isNode 时显示） */}
-          {readOnly && (
-            <div
-              style={{
-                padding: '8px 12px',
-                background: 'rgba(245, 158, 11, 0.1)',
-                borderBottom: '1px solid rgba(245, 158, 11, 0.3)',
-                color: '#fbbf24',
-                fontSize: 12,
-              }}
-            >
-              ⚠ 只读模式：所有修改不会被保存
+        {/* 文本框和泳道只显示自身属性，不提供批注。 */}
+        {isNode && !isDisplayNode && selectedElement.type === 'node' && annotationsBundle && (() => {
+          const sheetIdForTab = annotationsBundle.sheetId;
+          const annotationsForTabBadge = sheetIdForTab
+            ? annotationsBundle.getAnnotationsForNode(sheetIdForTab, selectedElement.data.id)
+            : [];
+          const unresolvedForTabBadge = annotationsForTabBadge.filter((a) => a.status === 'unresolved').length;
+          return (
+            <div className="panel-top-tabs" role="tablist" aria-label="面板视图">
+              {(['details', 'annotations'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={panelTab === tab}
+                  className={`panel-top-tab ${panelTab === tab ? 'active' : ''}`}
+                  onClick={() => setPanelTab(tab)}
+                >
+                  <span>{tab === 'details' ? '详情' : '批注'}</span>
+                  {tab === 'annotations' && unresolvedForTabBadge > 0 && (
+                    <span className="panel-top-tab-badge">
+                      {unresolvedForTabBadge > 99 ? '99+' : unresolvedForTabBadge}
+                    </span>
+                  )}
+                </button>
+              ))}
             </div>
+          );
+        })()}
+
+        <div className="panel-content">
+          {/* P3D-2 step 4：节点级权限横幅（保留在所有 tab 上方） */}
+          {readOnly && (
+            <Banner tone="warning">
+              ⚠ 只读模式：当前画布的修改不会被保存。
+            </Banner>
           )}
           {!readOnly && !canEdit && isNode && selectedElement.type === 'node' && (
-            <div
-              style={{
-                padding: '8px 12px',
-                background: 'rgba(59, 130, 246, 0.08)',
-                borderBottom: '1px solid rgba(59, 130, 246, 0.25)',
-                color: '#93c5fd',
-                fontSize: 12,
-                lineHeight: 1.5,
-              }}
-            >
+            <Banner tone="info">
               此节点由 <strong>{formatCreatorName(currentNode?.data ?? selectedElement.data)}</strong> 创建，仅作者或管理员可编辑。
               {!isGroupNode && !isDisplayNode && '如需标记废弃请使用下方按钮。'}
-            </div>
+            </Banner>
           )}
 
           {currentNode && !isLaneNode && (
@@ -367,62 +446,6 @@ export const NodeDetailPanel = memo(function NodeDetailPanel({
               <output aria-label="所属泳道">{lane ? lane.data.name || '未命名泳道' : '无'}</output>
             </div>
           )}
-
-          {/* 文本框和泳道只显示自身属性，不提供批注。 */}
-          {isNode && !isDisplayNode && selectedElement.type === 'node' && annotationsBundle && (() => {
-            const sheetIdForTab = annotationsBundle.sheetId;
-            const annotationsForTabBadge = sheetIdForTab
-              ? annotationsBundle.getAnnotationsForNode(sheetIdForTab, selectedElement.data.id)
-              : [];
-            const unresolvedForTabBadge = annotationsForTabBadge.filter((a) => a.status === 'unresolved').length;
-            return (
-              <div
-                style={{
-                  display: 'flex',
-                  gap: 4,
-                  padding: '8px 16px 0',
-                  borderBottom: '1px solid rgba(255,255,255,0.06)',
-                }}
-              >
-                {(['details', 'annotations'] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => setPanelTab(tab)}
-                    style={{
-                      padding: '6px 12px',
-                      background: panelTab === tab ? 'rgba(37, 99, 235, 0.10)' : 'transparent',
-                      border: 'none',
-                      borderBottom:
-                        panelTab === tab ? '2px solid #2563eb' : '2px solid transparent',
-                      color: panelTab === tab ? '#1d4ed8' : '#64748b',
-                      fontSize: 13,
-                      cursor: 'pointer',
-                      fontWeight: panelTab === tab ? 600 : 400,
-                    }}
-                  >
-                    {tab === 'details' ? '详情' : '批注'}
-                    {tab === 'annotations' && unresolvedForTabBadge > 0 && (
-                      <span
-                        style={{
-                          marginLeft: 6,
-                          padding: '0 6px',
-                          fontSize: 10,
-                          background: 'rgba(59, 130, 246, 0.4)',
-                          color: '#fff',
-                          borderRadius: 8,
-                          minWidth: 16,
-                          display: 'inline-block',
-                          lineHeight: '14px',
-                        }}
-                      >
-                        {unresolvedForTabBadge > 99 ? '99+' : unresolvedForTabBadge}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            );
-          })()}
 
           {/* === 详情 tab === */}
           {(panelTab === 'details' || isDisplayNode) && (

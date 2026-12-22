@@ -1,5 +1,6 @@
 import { memo, useCallback } from 'react';
 import type { FlowNodeData, NodeUpdateParams, TextFontKey } from '../../types/flow';
+import { Card } from '../ui';
 import type { SelectedElement } from './index';
 
 interface TextNodePropertiesPanelProps {
@@ -19,18 +20,17 @@ const FONT_OPTIONS: Array<{ value: TextFontKey; label: string }> = [
 
 const FONT_SIZE_OPTIONS = [14, 18, 24, 32, 48];
 
-// 复用现有节点常用颜色板（与 NodeStyleEditor 风格保持一致；不引入新色板）
 const COLOR_OPTIONS = [
-  '#000000', // 黑
-  '#374151', // 深灰
-  '#dc2626', // 红
-  '#ea580c', // 橙
-  '#d97706', // 琥珀
-  '#16a34a', // 绿
-  '#2563eb', // 蓝
-  '#6366f1', // 靛
-  '#9333ea', // 紫
-  '#db2777', // 粉
+  '#000000',
+  '#374151',
+  '#dc2626',
+  '#ea580c',
+  '#d97706',
+  '#16a34a',
+  '#2563eb',
+  '#6366f1',
+  '#9333ea',
+  '#db2777',
 ];
 
 export const TextNodePropertiesPanel = memo(
@@ -41,7 +41,7 @@ export const TextNodePropertiesPanel = memo(
       (patch: Partial<FlowNodeData>) => {
         onNodeChange(data.id, { data: patch });
       },
-      [data.id, onNodeChange]
+      [data.id, onNodeChange],
     );
 
     const fontFamily = data.textFontFamily ?? 'heiti';
@@ -49,82 +49,63 @@ export const TextNodePropertiesPanel = memo(
     const color = data.textColor ?? '#000000';
 
     return (
-      <fieldset disabled={!canEdit} style={{ border: 'none', padding: 0, margin: 0 }}>
-        <div className="section">
-          <div className="section-title">文字内容</div>
+      <fieldset disabled={!canEdit} className="panel-fieldset">
+        <Card title="文字内容">
           <textarea
             className="info-textarea"
             value={data.name}
             onChange={(e) => update({ name: e.target.value })}
             rows={3}
-            style={{ minHeight: 60, resize: 'vertical' }}
             placeholder="请输入说明文字"
           />
-        </div>
+        </Card>
 
-        <div className="section">
-          <div className="section-title">字体</div>
-          <select
-            className="info-input"
-            value={fontFamily}
-            onChange={(e) => update({ textFontFamily: e.target.value as TextFontKey })}
-          >
-            {FONT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="section">
-          <div className="section-title">字号</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {FONT_SIZE_OPTIONS.map((size) => (
-              <button
-                key={size}
-                type="button"
-                onClick={() => update({ textFontSize: size })}
-                style={{
-                  padding: '6px 14px',
-                  background: fontSize === size ? '#eef2ff' : '#ffffff',
-                  border:
-                    fontSize === size ? '1px solid #6366f1' : '1px solid #e0e0e0',
-                  borderRadius: 6,
-                  color: fontSize === size ? '#4f46e5' : '#333',
-                  fontSize: 13,
-                  fontWeight: fontSize === size ? 600 : 400,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
+        <Card title="字体与字号">
+          <div className="panel-form-stack">
+            <div className="info-item">
+              <span className="info-label">字体</span>
+              <select
+                className="info-input"
+                value={fontFamily}
+                onChange={(e) => update({ textFontFamily: e.target.value as TextFontKey })}
               >
-                {size}px
-              </button>
-            ))}
-          </div>
-        </div>
+                {FONT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <div className="section">
-          <div className="section-title">文字颜色</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="info-item">
+              <span className="info-label">字号</span>
+              <div className="text-size-group">
+                {FONT_SIZE_OPTIONS.map((size) => (
+                  <button
+                    key={size}
+                    type="button"
+                    className={`text-size-btn ${fontSize === size ? 'active' : ''}`}
+                    onClick={() => update({ textFontSize: size })}
+                  >
+                    {size}px
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <Card title="文字颜色">
+          <div className="text-color-swatches">
             {COLOR_OPTIONS.map((c) => (
               <button
                 key={c}
                 type="button"
+                className={`text-color-swatch ${color === c ? 'active' : ''}`}
                 onClick={() => update({ textColor: c })}
                 title={c}
-                style={{
-                  width: 28,
-                  height: 28,
-                  background: c,
-                  border:
-                    color === c ? '2px solid #6366f1' : '1px solid #d1d5db',
-                  borderRadius: 6,
-                  cursor: 'pointer',
-                  padding: 0,
-                  boxShadow:
-                    color === c ? '0 0 0 2px rgba(99,102,241,0.2)' : 'none',
-                }}
+                aria-label={`文字颜色 ${c}`}
+                style={{ background: c }}
               />
             ))}
             <input
@@ -132,21 +113,12 @@ export const TextNodePropertiesPanel = memo(
               value={color}
               onChange={(e) => update({ textColor: e.target.value })}
               title="自定义颜色"
-              style={{
-                width: 28,
-                height: 28,
-                padding: 0,
-                border: '1px solid #d1d5db',
-                borderRadius: 6,
-                cursor: 'pointer',
-                background: 'transparent',
-              }}
             />
           </div>
-        </div>
+        </Card>
       </fieldset>
     );
-  }
+  },
 );
 
 TextNodePropertiesPanel.displayName = 'TextNodePropertiesPanel';

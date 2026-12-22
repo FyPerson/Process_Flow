@@ -5,11 +5,16 @@
 // - 任何登录用户可触发（公开权限），不需 creator 校验
 // - 二次确认必填（codex 取舍 3：不做 toast undo，因为服务端不支持撤销）
 // - 已废弃节点 → 按钮 disabled，文案告知用户"恢复需 admin 介入或导入旧版本"
+// - P3：确认弹窗经 createPortal(..., document.body) 挂根级（z-index: --z-modal-critical 4000），
+//   脱离 .detail-panel 的 backdrop-filter 层叠上下文，并补全 useBackdropClickClose 与 Escape 关闭
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Node } from '@xyflow/react';
 import type { FlowNodeData, NodeUpdateParams } from '../../types/flow';
 import { formatDeprecatedAt, formatDeprecatedTooltip } from '../../utils/formatDeprecated';
+import { useBackdropClickClose } from '../useBackdropClickClose';
+import { Card } from '../ui';
 
 interface DeprecateNodeSectionProps {
   /** 当前节点数据（包含 is_deprecated / deprecated_by_username / deprecated_at） */
@@ -33,15 +38,14 @@ export function DeprecateNodeSection({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const isDeprecated = !!nodeData.is_deprecated;
 
-  // 显示文案：已废弃节点 tooltip 显示"X 在 YYYY-MM-DD HH:mm 标废弃"
   const deprecatedAtText = useMemo(
     () => formatDeprecatedAt(nodeData.deprecated_at),
-    [nodeData.deprecated_at]
+    [nodeData.deprecated_at],
   );
-  const deprecatedByText = nodeData.deprecated_by_username
-    || (nodeData.deprecated_by ? `用户 #${nodeData.deprecated_by}` : '');
+  const deprecatedByText =
+    nodeData.deprecated_by_username ||
+    (nodeData.deprecated_by ? `用户 #${nodeData.deprecated_by}` : '');
 
-  // 只读模式不显示整个区块（无意义，反正点不动）
   if (readOnly) return null;
 
   const handleConfirmDeprecate = () => {
@@ -52,44 +56,18 @@ export function DeprecateNodeSection({
   };
 
   return (
-    <div
-      className="section"
-      style={{
-        borderTop: '1px solid rgba(255,255,255,0.08)',
-        marginTop: 8,
-        padding: '12px 16px',
-      }}
-    >
-      <div
-        style={{
-          fontSize: 12,
-          color: '#94a3b8',
-          marginBottom: 8,
-          fontWeight: 500,
-        }}
-      >
-        废弃管理
-      </div>
-
+    <Card title="废弃管理">
       {isDeprecated ? (
         <div>
           <div
-            style={{
-              padding: '8px 12px',
-              background: 'rgba(239, 68, 68, 0.08)',
-              border: '1px solid rgba(239, 68, 68, 0.3)',
-              borderRadius: 6,
-              color: '#fca5a5',
-              fontSize: 12,
-              lineHeight: 1.6,
-            }}
+            className="deprecate-status-box"
             title={formatDeprecatedTooltip({
               deprecated_by: nodeData.deprecated_by,
               deprecated_at: nodeData.deprecated_at,
               deprecated_by_username: nodeData.deprecated_by_username,
             })}
           >
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>● 节点已废弃</div>
+            <div className="deprecate-status-title">● 节点已废弃</div>
             {deprecatedByText && (
               <div>
                 {deprecatedByText}
@@ -97,30 +75,15 @@ export function DeprecateNodeSection({
               </div>
             )}
           </div>
-          <div style={{ fontSize: 11, color: '#64748b', marginTop: 8 }}>
+          <div className="deprecate-note">
             标废弃为单向操作，前端不支持取消。如需恢复请联系管理员或导入历史版本。
           </div>
         </div>
       ) : (
         <button
+          type="button"
+          className="panel-danger-btn"
           onClick={() => setConfirmOpen(true)}
-          style={{
-            width: '100%',
-            padding: '8px 12px',
-            background: 'rgba(239, 68, 68, 0.08)',
-            border: '1px solid rgba(239, 68, 68, 0.4)',
-            borderRadius: 6,
-            color: '#fca5a5',
-            fontSize: 13,
-            cursor: 'pointer',
-            transition: 'background 120ms',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = 'rgba(239, 68, 68, 0.16)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = 'rgba(239, 68, 68, 0.08)';
-          }}
         >
           标记为已废弃
         </button>
@@ -134,7 +97,7 @@ export function DeprecateNodeSection({
           onConfirm={handleConfirmDeprecate}
         />
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -151,94 +114,63 @@ function DeprecateConfirmDialog({
   onCancel,
   onConfirm,
 }: DeprecateConfirmDialogProps) {
-  return (
+  const backdropHandlers = useBackdropClickClose(onCancel);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      role="dialog"
-      aria-modal="true"
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        background: 'rgba(0,0,0,0.5)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 10000,
-      }}
-      onClick={onCancel}
+      className="deprecate-modal-backdrop"
+      onMouseDown={backdropHandlers.onMouseDown}
+      onMouseUp={backdropHandlers.onMouseUp}
     >
       <div
-        style={{
-          background: '#1e293b',
-          border: '1px solid rgba(255,255,255,0.1)',
-          borderRadius: 8,
-          padding: 24,
-          minWidth: 360,
-          maxWidth: 480,
-          color: '#e2e8f0',
-        }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="deprecate-modal-title"
+        className="deprecate-modal-card"
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>
+        <div id="deprecate-modal-title" className="deprecate-modal-title">
           确认标记废弃？
         </div>
-        <div style={{ fontSize: 13, lineHeight: 1.6, color: '#cbd5e1' }}>
-          将把节点 <span style={{ color: '#fff', fontWeight: 600 }}>{nodeName}</span>{' '}
-          标记为已废弃。
+        <div className="deprecate-modal-body">
+          将把节点 <strong>{nodeName}</strong> 标记为已废弃。
           {edgeCount > 0 && (
-            <>
-              <br />
-              受影响：弱化 <span style={{ color: '#fbbf24' }}>{edgeCount}</span>{' '}
-              条相关连线（半透明显示）。
-            </>
+            <div>
+              受影响：弱化 <strong>{edgeCount}</strong> 条相关连线（半透明显示）。
+            </div>
           )}
-          <br />
-          <br />
-          <span style={{ color: '#fca5a5' }}>
+          <div className="deprecate-modal-warn">
             此操作单向不可逆，前端无法撤销。如需恢复需联系管理员或导入历史版本。
-          </span>
+          </div>
         </div>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'flex-end',
-            gap: 8,
-            marginTop: 20,
-          }}
-        >
-          <button
-            onClick={onCancel}
-            style={{
-              padding: '8px 16px',
-              background: 'transparent',
-              border: '1px solid rgba(255,255,255,0.2)',
-              borderRadius: 6,
-              color: '#cbd5e1',
-              cursor: 'pointer',
-              fontSize: 13,
-            }}
-          >
+        <div className="deprecate-modal-actions">
+          <button type="button" className="deprecate-modal-btn" onClick={onCancel}>
             取消
           </button>
           <button
+            type="button"
+            className="deprecate-modal-btn deprecate-modal-btn--danger"
             onClick={onConfirm}
-            style={{
-              padding: '8px 16px',
-              background: 'rgba(239, 68, 68, 0.8)',
-              border: '1px solid rgba(239, 68, 68, 1)',
-              borderRadius: 6,
-              color: '#fff',
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: 600,
-            }}
           >
             标记废弃
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

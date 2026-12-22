@@ -1,5 +1,6 @@
 import type { Node } from '@xyflow/react';
 import type { FlowNodeData, NodeUpdateParams } from '../../types/flow';
+import { Card } from '../ui';
 import { COLOR_PRESETS } from './nodeColorPresets';
 import './LanePropertiesPanel.css';
 
@@ -22,37 +23,40 @@ export function LanePropertiesPanel({ node, canEdit, onNodeChange }: Props) {
 
   return (
     <fieldset className="lane-properties" disabled={!canEdit}>
-      <label className="info-item">
-        <span className="info-label">泳道名称</span>
-        <input
-          key={`${node.id}:${name}`}
-          type="text"
-          className="info-input"
-          placeholder="泳道名称"
-          defaultValue={name}
-          maxLength={200}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === 'Escape') event.currentTarget.value = name;
-            if (event.key === 'Escape' || event.key === 'Enter') {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-          onBlur={event => {
-            const value = event.currentTarget.value;
-            const next = value.trim();
-            if (!canEdit || !next || next === name || value === name) {
-              event.currentTarget.value = name;
-              return;
-            }
-            onNodeChange(node.id, { data: { name: next } });
-          }}
-        />
-      </label>
-      <div className="section">
-        <div className="section-title">
-          泳道底色
+      <Card title="泳道信息">
+        <label className="info-item">
+          <span className="info-label">泳道名称</span>
+          <input
+            key={`${node.id}:${name}`}
+            type="text"
+            className="info-input"
+            placeholder="泳道名称"
+            defaultValue={name}
+            maxLength={200}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === 'Escape') event.currentTarget.value = name;
+              if (event.key === 'Escape' || event.key === 'Enter') {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+            onBlur={(event) => {
+              const value = event.currentTarget.value;
+              const next = value.trim();
+              if (!canEdit || !next || next === name || value === name) {
+                event.currentTarget.value = name;
+                return;
+              }
+              onNodeChange(node.id, { data: { name: next } });
+            }}
+          />
+        </label>
+      </Card>
+
+      <Card
+        title="泳道底色"
+        extra={
           <button
             type="button"
             className="lane-color-reset"
@@ -61,7 +65,8 @@ export function LanePropertiesPanel({ node, canEdit, onNodeChange }: Props) {
           >
             恢复默认
           </button>
-        </div>
+        }
+      >
         <div className="lane-colors" role="group" aria-label="泳道底色">
           {COLOR_PRESETS.map(({ value, label }) => (
             <button
@@ -75,7 +80,7 @@ export function LanePropertiesPanel({ node, canEdit, onNodeChange }: Props) {
             />
           ))}
         </div>
-      </div>
+      </Card>
     </fieldset>
   );
 }

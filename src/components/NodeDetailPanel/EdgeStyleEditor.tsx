@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { HexColorInput } from './HexColorInput';
+import { Card, ColorField } from '../ui';
 
 interface EdgeStyleEditorProps {
   // Basic properties
@@ -9,13 +9,12 @@ interface EdgeStyleEditorProps {
   edgeArrowType: 'forward' | 'reverse' | 'both' | 'none';
 
   onLabelChange: (label: string) => void;
-  onCommitLabelChange: () => void; // for onBlur
+  onCommitLabelChange: () => void;
   onColorChange: (color: string) => void;
-  onCommitColorChange: () => void; // for onBlur
+  onCommitColorChange: () => void;
   onWidthChange: (width: number) => void;
-  onCommitWidthChange: () => void; // for onBlur
+  onCommitWidthChange: () => void;
   onArrowTypeChange: (type: 'forward' | 'reverse' | 'both' | 'none') => void;
-
 
   // Label Style Properties
   edgeLabelFontSize: number;
@@ -39,10 +38,10 @@ interface EdgeStyleEditorProps {
   onLabelFontFamilyChange: (family: string) => void;
   onLabelFontWeightChange: (weight: number) => void;
 
-  onLabelColorChange: (color: string) => void; // usually immediate
-  onLabelBgColorChange: (color: string) => void; // usually immediate
+  onLabelColorChange: (color: string) => void;
+  onLabelBgColorChange: (color: string) => void;
 
-  onLabelOpacityChange: (value: number, str: string) => void; // immediate update to state
+  onLabelOpacityChange: (value: number, str: string) => void;
   onCommitLabelOpacityChange: () => void;
 
   onLabelBgWidthChange: (str: string) => void;
@@ -102,349 +101,258 @@ export const EdgeStyleEditor = memo(function EdgeStyleEditor({
   onResetBgWidth,
   onResetBgHeight,
 
-  editingInputRef,
   onInputFocus,
   onInputBlur,
-  handleKeyDown
+  handleKeyDown,
 }: EdgeStyleEditorProps) {
   return (
-    <div className="detail-panel-content">
-      <div className="info-section">
-        <div className="info-item">
-          <span className="info-label">连线标签 (Label)</span>
-          <input
-            type="text"
-            className="info-input"
-            value={edgeLabel}
-            onChange={(e) => onLabelChange(e.target.value)}
-            onBlur={onCommitLabelChange}
-            onKeyDown={handleKeyDown}
-            placeholder="例如：是/否/提交"
-          />
-        </div>
-
-        {/* 箭头方向选择 */}
-        <div className="info-item">
-          <span className="info-label">箭头方向</span>
-          <div className="arrow-type-selector">
-            <button
-              className={`arrow-btn ${edgeArrowType === 'forward' ? 'active' : ''}`}
-              onClick={() => onArrowTypeChange('forward')}
-              title="正向箭头"
-            >
-              →
-            </button>
-            <button
-              className={`arrow-btn ${edgeArrowType === 'reverse' ? 'active' : ''}`}
-              onClick={() => onArrowTypeChange('reverse')}
-              title="反向箭头"
-            >
-              ←
-            </button>
-            <button
-              className={`arrow-btn ${edgeArrowType === 'both' ? 'active' : ''}`}
-              onClick={() => onArrowTypeChange('both')}
-              title="双向箭头"
-            >
-              ↔
-            </button>
-            <button
-              className={`arrow-btn ${edgeArrowType === 'none' ? 'active' : ''}`}
-              onClick={() => onArrowTypeChange('none')}
-              title="无箭头"
-            >
-              —
-            </button>
-          </div>
-        </div>
-
-
-        <div className="info-item">
-          <span className="info-label">线条颜色</span>
-          <HexColorInput
-            value={edgeColor}
-            onChange={(color) => { onColorChange(color); onCommitColorChange(); }}
-            fontSize="13px"
-          />
-        </div>
-        <div className="info-item">
-          <span className="info-label">线条粗细 (px)</span>
-          <input
-            type="number"
-            className="info-input"
-            value={edgeWidth}
-            onChange={(e) => onWidthChange(Number(e.target.value))}
-            onBlur={onCommitWidthChange}
-            onKeyDown={handleKeyDown}
-            min={1}
-            max={10}
-          />
-        </div>
-      </div>
-
-      {/* 标签样式设置 */}
-      <div className="info-section">
-        <div className="info-section-title">标签样式</div>
-
-        <div className="info-item">
-          <span className="info-label">文字大小 (px)</span>
-          <input
-            type="number"
-            className="info-input"
-            value={edgeLabelFontSizeStr}
-            onChange={(e) => onLabelFontSizeChange(e.target.value)}
-            onFocus={(e) => {
-              onInputFocus(e);
-              onLabelFontSizeChange(String(edgeLabelFontSize));
-            }}
-            onBlur={(e) => {
-              onInputBlur(e);
-              onCommitLabelFontSizeChange(e.target.value);
-            }}
-            onKeyDown={handleKeyDown}
-            min={6}
-            max={72}
-          />
-        </div>
-
-        <div className="info-item">
-          <span className="info-label">字体</span>
-          <select
-            className="info-input"
-            value={edgeLabelFontFamily}
-            onChange={(e) => onLabelFontFamilyChange(e.target.value)}
-          >
-            <option value="微软雅黑">微软雅黑</option>
-            <option value="Arial">Arial</option>
-            <option value="Helvetica">Helvetica</option>
-            <option value="Times New Roman">Times New Roman</option>
-            <option value="Courier New">Courier New</option>
-            <option value="Verdana">Verdana</option>
-            <option value="Georgia">Georgia</option>
-            <option value="Palatino">Palatino</option>
-            <option value="Garamond">Garamond</option>
-            <option value="Bookman">Bookman</option>
-            <option value="Comic Sans MS">Comic Sans MS</option>
-            <option value="Trebuchet MS">Trebuchet MS</option>
-            <option value="Arial Black">Arial Black</option>
-            <option value="Impact">Impact</option>
-          </select>
-        </div>
-
-        <div className="info-item">
-          <span className="info-label">字体粗细</span>
-          <select
-            className="info-input"
-            value={edgeLabelFontWeight}
-            onChange={(e) => onLabelFontWeightChange(Number(e.target.value))}
-          >
-            <option value="300">细体 (300)</option>
-            <option value="400">正常 (400)</option>
-            <option value="600">半粗 (600)</option>
-          </select>
-        </div>
-
-        <div className="info-item">
-          <span className="info-label">文字颜色</span>
-          <HexColorInput
-            value={edgeLabelColor}
-            onChange={onLabelColorChange}
-            fontSize="13px"
-          />
-        </div>
-
-        <div className="info-item">
-          <span className="info-label">背景色</span>
-          <HexColorInput
-            value={edgeLabelBgColor}
-            onChange={onLabelBgColorChange}
-            fontSize="13px"
-          />
-        </div>
-
-        <div className="info-item">
-          <span className="info-label">透明度</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1 }}>
+    <div className="panel-card-stack">
+      <Card title="连线基础">
+        <div className="panel-form-stack">
+          <div className="info-item">
+            <span className="info-label">连线标签</span>
             <input
-              type="range"
-              min="0"
-              max="100"
-              value={edgeLabelOpacity}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                onLabelOpacityChange(val, String(val));
-                onCommitLabelOpacityChange();
-              }}
-              style={{ flex: 1 }}
+              type="text"
+              className="info-input"
+              value={edgeLabel}
+              onChange={(e) => onLabelChange(e.target.value)}
+              onBlur={onCommitLabelChange}
+              onKeyDown={handleKeyDown}
+              placeholder="例如：是 / 否 / 提交"
             />
+          </div>
+
+          <div className="info-item">
+            <span className="info-label">箭头方向</span>
+            <div className="arrow-type-selector">
+              <button
+                type="button"
+                className={`arrow-btn ${edgeArrowType === 'forward' ? 'active' : ''}`}
+                onClick={() => onArrowTypeChange('forward')}
+                title="正向箭头"
+              >
+                →
+              </button>
+              <button
+                type="button"
+                className={`arrow-btn ${edgeArrowType === 'reverse' ? 'active' : ''}`}
+                onClick={() => onArrowTypeChange('reverse')}
+                title="反向箭头"
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                className={`arrow-btn ${edgeArrowType === 'both' ? 'active' : ''}`}
+                onClick={() => onArrowTypeChange('both')}
+                title="双向箭头"
+              >
+                ↔
+              </button>
+              <button
+                type="button"
+                className={`arrow-btn ${edgeArrowType === 'none' ? 'active' : ''}`}
+                onClick={() => onArrowTypeChange('none')}
+                title="无箭头"
+              >
+                —
+              </button>
+            </div>
+          </div>
+
+          <div className="info-item">
+            <span className="info-label">线条颜色</span>
+            <ColorField
+              value={edgeColor}
+              onChange={(color) => {
+                onColorChange(color);
+                onCommitColorChange();
+              }}
+            />
+          </div>
+
+          <div className="info-item">
+            <span className="info-label">线条粗细 (px)</span>
             <input
               type="number"
-              min="0"
-              max="100"
-              value={edgeLabelOpacityStr}
-              onChange={(e) => {
-                // Update string immediately
-                onLabelOpacityChange(Number(e.target.value), e.target.value);
-              }}
-              onFocus={(e) => {
-                onInputFocus(e);
-                onLabelOpacityChange(edgeLabelOpacity, String(edgeLabelOpacity));
-              }}
-              onBlur={(e) => {
-                onInputBlur(e);
-                // Commit logic should be handled by parent based on string or value
-                onCommitLabelOpacityChange();
-              }}
+              className="info-input"
+              value={edgeWidth}
+              onChange={(e) => onWidthChange(Number(e.target.value))}
+              onBlur={onCommitWidthChange}
               onKeyDown={handleKeyDown}
-              style={{
-                width: '60px',
-                padding: '4px 8px',
-                border: '1px solid #cbd5e1',
-                borderRadius: '4px',
-                textAlign: 'center',
-              }}
+              min={1}
+              max={10}
             />
-            <span style={{ color: '#64748b', fontSize: '12px' }}>%</span>
           </div>
         </div>
+      </Card>
 
-        <div className="info-item">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              width: '100%',
-            }}
-          >
-            <span className="info-label">背景宽度</span>
-            {edgeLabelBgWidth !== 'auto' && (
-              <button
-                onClick={onResetBgWidth}
-                style={{
-                  fontSize: '11px',
-                  padding: '2px 8px',
-                  background: '#f0f0f0',
-                  border: '1px solid #d9d9d9',
-                  borderRadius: '3px',
-                  cursor: 'pointer',
-                  color: '#666',
-                }}
-              >
-                重置
-              </button>
-            )}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1 }}>
-            <div style={{ position: 'relative', flex: 1 }}>
+      <Card title="标签样式">
+        <div className="panel-form-stack">
+          <div className="panel-form-grid-2">
+            <div className="info-item">
+              <span className="info-label">文字大小 (px)</span>
               <input
                 type="number"
-                min="1"
-                value={edgeLabelBgWidthStr}
-                onChange={(e) => onLabelBgWidthChange(e.target.value)}
-                onFocus={onInputFocus}
+                className="info-input"
+                value={edgeLabelFontSizeStr}
+                onChange={(e) => onLabelFontSizeChange(e.target.value)}
+                onFocus={(e) => {
+                  onInputFocus(e);
+                  onLabelFontSizeChange(String(edgeLabelFontSize));
+                }}
                 onBlur={(e) => {
                   onInputBlur(e);
-                  onCommitLabelBgWidth(e.target.value);
+                  onCommitLabelFontSizeChange(e.target.value);
                 }}
-                style={{
-                  width: '100%',
-                  padding: '4px 8px',
-                  paddingRight: edgeLabelBgWidth === 'auto' ? '50px' : '8px',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '4px',
-                  color: edgeLabelBgWidth === 'auto' ? '#999' : '#333',
+                onKeyDown={handleKeyDown}
+                min={6}
+                max={72}
+              />
+            </div>
+
+            <div className="info-item">
+              <span className="info-label">字体粗细</span>
+              <select
+                className="info-input"
+                value={edgeLabelFontWeight}
+                onChange={(e) => onLabelFontWeightChange(Number(e.target.value))}
+              >
+                <option value="300">细体 (300)</option>
+                <option value="400">正常 (400)</option>
+                <option value="600">半粗 (600)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="info-item">
+            <span className="info-label">字体</span>
+            <select
+              className="info-input"
+              value={edgeLabelFontFamily}
+              onChange={(e) => onLabelFontFamilyChange(e.target.value)}
+            >
+              <option value="微软雅黑">微软雅黑</option>
+              <option value="Arial">Arial</option>
+              <option value="Helvetica">Helvetica</option>
+              <option value="Times New Roman">Times New Roman</option>
+              <option value="Courier New">Courier New</option>
+              <option value="Verdana">Verdana</option>
+              <option value="Georgia">Georgia</option>
+              <option value="Palatino">Palatino</option>
+              <option value="Garamond">Garamond</option>
+              <option value="Bookman">Bookman</option>
+              <option value="Comic Sans MS">Comic Sans MS</option>
+              <option value="Trebuchet MS">Trebuchet MS</option>
+              <option value="Arial Black">Arial Black</option>
+              <option value="Impact">Impact</option>
+            </select>
+          </div>
+
+          <div className="info-item">
+            <span className="info-label">文字颜色</span>
+            <ColorField value={edgeLabelColor} onChange={onLabelColorChange} />
+          </div>
+
+          <div className="info-item">
+            <span className="info-label">背景色</span>
+            <ColorField value={edgeLabelBgColor} onChange={onLabelBgColorChange} />
+          </div>
+
+          <div className="info-item">
+            <span className="info-label">背景透明度</span>
+            <div className="edge-opacity-row">
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={edgeLabelOpacity}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  onLabelOpacityChange(val, String(val));
+                  onCommitLabelOpacityChange();
                 }}
               />
-              {edgeLabelBgWidth === 'auto' && (
-                <span
-                  style={{
-                    position: 'absolute',
-                    right: '8px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    fontSize: '11px',
-                    color: '#1890ff',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  自动
-                </span>
-              )}
-            </div>
-            <span style={{ color: '#64748b', fontSize: '12px' }}>px</span>
-          </div>
-        </div>
-
-        <div className="info-item">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: '4px',
-              width: '100%',
-            }}
-          >
-            <span className="info-label">背景高度</span>
-            {edgeLabelBgHeight !== 'auto' && (
-              <button
-                onClick={onResetBgHeight}
-                style={{
-                  fontSize: '11px',
-                  padding: '2px 8px',
-                  background: '#f0f0f0',
-                  border: '1px solid #d9d9d9',
-                  borderRadius: '3px',
-                  cursor: 'pointer',
-                  color: '#666',
-                }}
-              >
-                重置
-              </button>
-            )}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1 }}>
-            <div style={{ position: 'relative', flex: 1 }}>
               <input
                 type="number"
-                min="1"
-                value={edgeLabelBgHeightStr}
-                onChange={(e) => onLabelBgHeightChange(e.target.value)}
-                onFocus={onInputFocus}
+                className="edge-opacity-num"
+                min="0"
+                max="100"
+                value={edgeLabelOpacityStr}
+                onChange={(e) => {
+                  onLabelOpacityChange(Number(e.target.value), e.target.value);
+                }}
+                onFocus={(e) => {
+                  onInputFocus(e);
+                  onLabelOpacityChange(edgeLabelOpacity, String(edgeLabelOpacity));
+                }}
                 onBlur={(e) => {
                   onInputBlur(e);
-                  onCommitLabelBgHeight(e.target.value);
+                  onCommitLabelOpacityChange();
                 }}
-                style={{
-                  width: '100%',
-                  padding: '4px 8px',
-                  paddingRight: edgeLabelBgHeight === 'auto' ? '50px' : '8px',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '4px',
-                  color: edgeLabelBgHeight === 'auto' ? '#999' : '#333',
-                }}
+                onKeyDown={handleKeyDown}
               />
-              {edgeLabelBgHeight === 'auto' && (
-                <span
-                  style={{
-                    position: 'absolute',
-                    right: '8px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    fontSize: '11px',
-                    color: '#1890ff',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  自动
-                </span>
-              )}
+              <span className="edge-unit">%</span>
             </div>
-            <span style={{ color: '#64748b', fontSize: '12px' }}>px</span>
+          </div>
+
+          <div className="panel-form-grid-2">
+            <div className="info-item">
+              <div className="info-label">
+                <span>背景宽 (px)</span>
+                {edgeLabelBgWidth !== 'auto' && (
+                  <button type="button" className="panel-mini-btn" onClick={onResetBgWidth}>
+                    重置
+                  </button>
+                )}
+              </div>
+              <div className="panel-input-with-tag">
+                <input
+                  type="number"
+                  className="info-input"
+                  min="1"
+                  value={edgeLabelBgWidthStr}
+                  onChange={(e) => onLabelBgWidthChange(e.target.value)}
+                  onFocus={onInputFocus}
+                  onBlur={(e) => {
+                    onInputBlur(e);
+                    onCommitLabelBgWidth(e.target.value);
+                  }}
+                  onKeyDown={handleKeyDown}
+                />
+                {edgeLabelBgWidth === 'auto' && <span className="panel-input-auto-tag">自动</span>}
+              </div>
+            </div>
+
+            <div className="info-item">
+              <div className="info-label">
+                <span>背景高 (px)</span>
+                {edgeLabelBgHeight !== 'auto' && (
+                  <button type="button" className="panel-mini-btn" onClick={onResetBgHeight}>
+                    重置
+                  </button>
+                )}
+              </div>
+              <div className="panel-input-with-tag">
+                <input
+                  type="number"
+                  className="info-input"
+                  min="1"
+                  value={edgeLabelBgHeightStr}
+                  onChange={(e) => onLabelBgHeightChange(e.target.value)}
+                  onFocus={onInputFocus}
+                  onBlur={(e) => {
+                    onInputBlur(e);
+                    onCommitLabelBgHeight(e.target.value);
+                  }}
+                  onKeyDown={handleKeyDown}
+                />
+                {edgeLabelBgHeight === 'auto' && <span className="panel-input-auto-tag">自动</span>}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      </Card>
     </div>
   );
 });

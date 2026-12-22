@@ -10,6 +10,8 @@ import { getIframeUrl } from '../../config/iframeMapping';
 import { SelectedElement } from './index';
 import { BufferedInput } from '../common/BufferedInput';
 import { NodeSelector } from './NodeSelector';
+import { Card } from '../ui';
+import { computeAbsoluteNodeCenter, computeCompensatedCenter } from '../FlowCanvas/quickSearchUtils';
 
 interface NodePropertiesPanelProps {
     selectedElement: SelectedElement;
@@ -163,14 +165,6 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
         if (!relatedNodeIds.includes(targetId)) {
             const newIds = [...relatedNodeIds, targetId];
             setRelatedNodeIds(newIds);
-            // Manually commit update since it's not in the main commitNodeChanges flow for simplicty, or extend commitNodeChanges
-            onNodeChange(selectedElement.data.id, {
-                data: {
-                    relatedNodeIds: newIds,
-                    [targetId]: true // trigger check if needed
-                } as any // dirty cast to bypass Partial<FlowNodeData> strict check for now or update commitNodeChanges
-            });
-            // Better to use commitNodeChanges logic properly
             onNodeChange(selectedElement.data.id, {
                 data: {
                     relatedNodeIds: newIds
@@ -190,6 +184,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter') {
             e.preventDefault();
             (e.currentTarget as HTMLElement).blur();
@@ -199,14 +194,19 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
     const handleNodeClick = (nodeId: string) => {
         const node = allNodes.find(n => n.id === nodeId);
         if (node) {
-            const { position, measured } = node;
-            const width = measured?.width || 0;
-            const height = measured?.height || 0;
-            const x = position.x + width / 2;
-            const y = position.y + height / 2;
+            const nodeCenter = computeAbsoluteNodeCenter(node, allNodes);
             const zoom = getZoom();
-
-            setCenter(x, y, { zoom, duration: 1000 });
+            const rawPanelW = parseFloat(
+                getComputedStyle(document.documentElement).getPropertyValue('--detail-panel-width').trim(),
+            );
+            const panelWidth = Number.isFinite(rawPanelW) && rawPanelW > 0 ? rawPanelW : 360;
+            const target = computeCompensatedCenter({
+                nodeCenter,
+                targetZoom: zoom,
+                panelVisible: true,
+                panelWidth,
+            });
+            setCenter(target.x, target.y, { zoom, duration: 500 });
         }
     };
 
@@ -242,105 +242,104 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
 
             {/* P3D-2 step 4：fieldset disabled={!canEdit} 兜底所有 input/select/textarea/button
                 浏览器原生 disabled 比逐个加 disabled 属性可靠（含 ScreenshotManager、NodeStyleEditor 等子组件）
-                tabs 切换在 fieldset 外部，所以不可编辑用户仍能浏览三个 tab。
-                border:none + padding:0 + margin:0 抹平 fieldset 的浏览器默认样式 */}
-            <fieldset disabled={!canEdit} style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}>
+                tabs 切换在 fieldset 外部，所以不可编辑用户仍能浏览三个 tab。 */}
+            <fieldset disabled={!canEdit} className="panel-fieldset">
             <div className="tab-content">
                 {activeTab === 'properties' && (
                     <>
-                        <div className="info-section">
-                            <div className="info-item">
-                                <span className="info-label">名称</span>
-                                <BufferedInput
-                                    type="text"
-                                    className="info-input"
-                                    value={nodeName}
-                                    onCommit={(value) => {
-                                        setNodeName(value);
-                                        commitNodeChanges({ name: value });
-                                    }}
-                                    placeholder="节点名称"
-                                />
-                            </div>
-                            {currentNode && supportsSystemStatus(currentNode.data.type) && (
+                        <Card title="基础属性">
+                            <div className="panel-form-stack">
                                 <div className="info-item">
-                                    <span className="info-label">系统现状</span>
-                                    <div className="system-status-options" role="radiogroup" aria-label="系统现状">
-                                        {SYSTEM_STATUS_OPTIONS.map(({ value, label }) => (
-                                            <label key={label}>
-                                                <input
-                                                    type="radio"
-                                                    name="systemStatus"
-                                                    value={value ?? 'unmarked'}
-                                                    checked={currentNode.data.systemStatus === value}
-                                                    onChange={() => onNodeChange(currentNode.id, { data: { systemStatus: value } })}
-                                                />
-                                                {label}
-                                            </label>
-                                        ))}
-                                    </div>
-                                    <small className="system-status-hint">
-                                        {currentNode.data.systemStatus === 'trace'
-                                            ? '系统仅留有记录，未在系统内实际操作或已停用。'
-                                            : '选择“未标注”可恢复节点原有配色。'}
-                                    </small>
+                                    <span className="info-label">名称</span>
+                                    <BufferedInput
+                                        type="text"
+                                        className="info-input"
+                                        value={nodeName}
+                                        onCommit={(value) => {
+                                            setNodeName(value);
+                                            commitNodeChanges({ name: value });
+                                        }}
+                                        placeholder="节点名称"
+                                    />
                                 </div>
-                            )}
-                            <div className="info-item">
-                                <span className="info-label">描述</span>
-                                <textarea
-                                    className="info-textarea"
-                                    value={nodeDescription}
-                                    onChange={e => setNodeDescription(e.target.value)}
-                                    onBlur={() => commitNodeChanges({ description: nodeDescription })}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter' && !e.shiftKey) {
-                                            e.preventDefault();
-                                            e.currentTarget.blur();
-                                        }
-                                    }}
-                                    placeholder="节点详细描述..."
-                                    rows={3}
-                                />
-                            </div>
-                        </div>
-
-                        <div className="info-section">
-                            <div className="info-item">
-                                <span className="info-label">关联节点</span>
-                                <div className="related-nodes-container">
-                                    {relatedNodeIds.length > 0 && (
-                                        <div className="related-list">
-                                            {relatedNodeIds.map(id => {
-                                                const node = allNodes.find(n => n.id === id);
-                                                return (
-                                                    <div key={id} className="related-tag">
-                                                        <span
-                                                            className="related-tag-text clickable"
-                                                            title={String(node?.data?.label || node?.data?.name || id)}
-                                                            onClick={() => handleNodeClick(id)}
-                                                        >
-                                                            {String(node?.data?.label || node?.data?.name || id)}
-                                                        </span>
-                                                        <span
-                                                            className="related-tag-remove"
-                                                            onClick={() => handleRemoveRelatedNode(id)}
-                                                            title="移除关联"
-                                                        >×</span>
-                                                    </div>
-                                                );
-                                            })}
+                                {currentNode && supportsSystemStatus(currentNode.data.type) && (
+                                    <div className="info-item">
+                                        <span className="info-label">系统现状</span>
+                                        <div className="system-status-options" role="radiogroup" aria-label="系统现状">
+                                            {SYSTEM_STATUS_OPTIONS.map(({ value, label }) => (
+                                                <label key={label}>
+                                                    <input
+                                                        type="radio"
+                                                        name="systemStatus"
+                                                        value={value ?? 'unmarked'}
+                                                        checked={currentNode.data.systemStatus === value}
+                                                        onChange={() => onNodeChange(currentNode.id, { data: { systemStatus: value } })}
+                                                    />
+                                                    {label}
+                                                </label>
+                                            ))}
                                         </div>
-                                    )}
-                                    <NodeSelector
-                                        currentNodeId={selectedElement.data.id}
-                                        allNodes={allNodes}
-                                        onSelect={handleAddRelatedNode}
-                                        excludeIds={relatedNodeIds}
+                                        <small className="system-status-hint">
+                                            {currentNode.data.systemStatus === 'trace'
+                                                ? '系统仅留有记录，未在系统内实际操作或已停用。'
+                                                : '选择“未标注”可恢复节点原有配色。'}
+                                        </small>
+                                    </div>
+                                )}
+                                <div className="info-item">
+                                    <span className="info-label">描述</span>
+                                    <textarea
+                                        className="info-textarea"
+                                        value={nodeDescription}
+                                        onChange={e => setNodeDescription(e.target.value)}
+                                        onBlur={() => commitNodeChanges({ description: nodeDescription })}
+                                        onKeyDown={(e) => {
+                                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                            if (e.key === 'Enter' && !e.shiftKey) {
+                                                e.preventDefault();
+                                                e.currentTarget.blur();
+                                            }
+                                        }}
+                                        placeholder="节点详细描述..."
+                                        rows={3}
                                     />
                                 </div>
                             </div>
-                        </div>
+                        </Card>
+
+                        <Card title="关联节点">
+                            <div className="related-nodes-container">
+                                {relatedNodeIds.length > 0 && (
+                                    <div className="related-list">
+                                        {relatedNodeIds.map(id => {
+                                            const node = allNodes.find(n => n.id === id);
+                                            return (
+                                                <div key={id} className="related-tag">
+                                                    <span
+                                                        className="related-tag-text clickable"
+                                                        title={String(node?.data?.label || node?.data?.name || id)}
+                                                        onClick={() => handleNodeClick(id)}
+                                                    >
+                                                        {String(node?.data?.label || node?.data?.name || id)}
+                                                    </span>
+                                                    <span
+                                                        className="related-tag-remove"
+                                                        onClick={() => handleRemoveRelatedNode(id)}
+                                                        title="移除关联"
+                                                    >×</span>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                                <NodeSelector
+                                    currentNodeId={selectedElement.data.id}
+                                    allNodes={allNodes}
+                                    onSelect={handleAddRelatedNode}
+                                    excludeIds={relatedNodeIds}
+                                />
+                            </div>
+                        </Card>
                     </>
                 )}
 
@@ -395,28 +394,24 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
 
                 {activeTab === 'data' && (
                     <>
-                        <div className="section" style={{ borderTop: 'none', paddingTop: 0, marginTop: 0 }}>
-                            <ScreenshotManager
-                                screenshots={screenshots}
-                                onScreenshotsChange={(newScreenshots) => {
-                                    setScreenshots(newScreenshots);
-                                    commitNodeChanges({ screenshots: newScreenshots });
-                                }}
-                                onViewScreenshot={onViewScreenshot}
-                                onOpenPageSelector={onOpenPageSelector}
-                                getComponentUrl={getIframeUrl}
-                            />
-                        </div>
+                        <ScreenshotManager
+                            screenshots={screenshots}
+                            onScreenshotsChange={(newScreenshots) => {
+                                setScreenshots(newScreenshots);
+                                commitNodeChanges({ screenshots: newScreenshots });
+                            }}
+                            onViewScreenshot={onViewScreenshot}
+                            onOpenPageSelector={onOpenPageSelector}
+                            getComponentUrl={getIframeUrl}
+                        />
 
-                        <div className="section">
-                            <DatabaseTableEditor
-                                tables={databaseTables}
-                                onTablesChange={(newTables) => {
-                                    setDatabaseTables(newTables);
-                                    commitNodeChanges({ databaseTables: newTables });
-                                }}
-                            />
-                        </div>
+                        <DatabaseTableEditor
+                            tables={databaseTables}
+                            onTablesChange={(newTables) => {
+                                setDatabaseTables(newTables);
+                                commitNodeChanges({ databaseTables: newTables });
+                            }}
+                        />
                     </>
                 )}
             </div>

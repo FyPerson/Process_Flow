@@ -54,10 +54,10 @@
   --radius-md: 10px;
   --radius-lg: 14px;
 
-  /* 骨架尺寸（R5：全站唯一面板宽变量 --detail-panel-width；段 1 固定 480px，段 2 P3 切 360px） */
+  /* 骨架尺寸（R5：全站唯一面板宽变量 --detail-panel-width；段 2 P3 统一切换为 360px） */
   --header-h: 52px;
   --tabbar-h: 38px;
-  --detail-panel-width: 480px;
+  --detail-panel-width: 360px;
 
   /* z-index 分层契约（R3：跨区浮层与弹窗统一 Portal 挂 document.body） */
   --z-canvas-float: 20;

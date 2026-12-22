@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { Card } from '../ui';
 
 export interface Screenshot {
   id: string;
@@ -6,8 +7,8 @@ export interface Screenshot {
   description?: string;
   url: string;
   pageName?: string;
-  isComponent?: boolean; // If true, renders as iframe/component preview
-  locked?: boolean; // If true, cannot be deleted/edited easily
+  isComponent?: boolean;
+  locked?: boolean;
 }
 
 interface ScreenshotManagerProps {
@@ -15,8 +16,6 @@ interface ScreenshotManagerProps {
   onScreenshotsChange: (screenshots: Screenshot[]) => void;
   onViewScreenshot: (screenshot: Screenshot) => void;
   onOpenPageSelector?: () => void;
-
-  // Mapping function for component URLs (externalized logic)
   getComponentUrl?: (componentId: string) => string;
 }
 
@@ -27,7 +26,6 @@ export const ScreenshotManager = memo(function ScreenshotManager({
   onOpenPageSelector,
   getComponentUrl,
 }: ScreenshotManagerProps) {
-
   const handleAddScreenshot = () => {
     const newScreenshot: Screenshot = {
       id: `screenshot_${Date.now()}`,
@@ -45,14 +43,15 @@ export const ScreenshotManager = memo(function ScreenshotManager({
       return;
     }
     if (!window.confirm('确认删除此截图吗？')) return;
-
-    const newScreenshots = screenshots.filter((_, i) => i !== index);
-    onScreenshotsChange(newScreenshots);
+    onScreenshotsChange(screenshots.filter((_, i) => i !== index));
   };
 
-  const handleUpdateScreenshot = (index: number, field: keyof Screenshot, value: any) => {
-    if (screenshots[index].locked && field !== 'locked') return; // Prevent editing if locked
-
+  const handleUpdateScreenshot = (
+    index: number,
+    field: keyof Screenshot,
+    value: string | boolean,
+  ) => {
+    if (screenshots[index].locked && field !== 'locked') return;
     const newScreenshots = [...screenshots];
     newScreenshots[index] = { ...newScreenshots[index], [field]: value };
     onScreenshotsChange(newScreenshots);
@@ -60,11 +59,9 @@ export const ScreenshotManager = memo(function ScreenshotManager({
 
   const toggleLock = (index: number, e: React.MouseEvent) => {
     e.stopPropagation();
-    const newLocked = !screenshots[index].locked;
-    handleUpdateScreenshot(index, 'locked', newLocked);
+    handleUpdateScreenshot(index, 'locked', !screenshots[index].locked);
   };
 
-  // Helper to resolve iframe source
   const getPreviewSrc = (screenshot: Screenshot) => {
     if (screenshot.url.startsWith('component:') && getComponentUrl) {
       return getComponentUrl(screenshot.url);
@@ -73,85 +70,73 @@ export const ScreenshotManager = memo(function ScreenshotManager({
   };
 
   return (
-    <div className="section">
-      <div className="section-title" style={{ justifyContent: 'space-between' }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <span className="icon">📸</span> 关联页面截图
-        </span>
-        <div style={{ display: 'flex', gap: '8px' }}>
+    <Card
+      title="关联页面截图"
+      extra={
+        <div style={{ display: 'flex', gap: 6 }}>
           {onOpenPageSelector && (
             <button
-              className="btn-add"
+              type="button"
+              className="panel-btn-soft-sm"
               onClick={onOpenPageSelector}
               title="从系统页面库中选择"
-              style={{
-                background: '#e0e7ff',
-                color: '#4338ca',
-                border: '1px solid #c7d2fe'
-              }}
             >
-              📑 选择页面
+              选择页面
             </button>
           )}
-          <button className="btn-add" onClick={handleAddScreenshot} title="手动添加截图URL">
-            + 添加截图
+          <button
+            type="button"
+            className="panel-btn-primary-sm"
+            onClick={handleAddScreenshot}
+            title="手动添加截图 URL"
+          >
+            + 截图
           </button>
         </div>
-      </div>
-
+      }
+    >
       {screenshots.length === 0 ? (
-        <div className="empty-hint" style={{ padding: '24px' }}>
+        <div className="empty-hint">
           <div className="hint-text">暂无关联的页面截图</div>
         </div>
       ) : (
-        <div className={`screenshots-grid ${screenshots.length === 1 ? 'single-item' : ''}`}>
+        <div className="screenshots-grid">
           {screenshots.map((screenshot, index) => {
             const isLocked = screenshot.locked;
             return (
               <div
                 key={screenshot.id}
                 className={`screenshot-item ${isLocked ? 'locked' : ''}`}
-                //   title={screenshot.title || screenshot.description || '点击查看大图'}
                 onClick={(e) => {
-                  // Ignore clicks on inputs/buttons
                   if ((e.target as HTMLElement).tagName.match(/INPUT|TEXTAREA|BUTTON/)) return;
                   onViewScreenshot(screenshot);
                 }}
-                style={{
-                  cursor: 'pointer',
-                  border: isLocked ? '2px solid #cbd5e1' : '1px solid #e2e8f0',
-                  opacity: isLocked ? 0.9 : 1
-                }}
               >
                 <div className="screenshot-actions">
-                  {/* Lock Button */}
                   <button
+                    type="button"
                     onClick={(e) => toggleLock(index, e)}
                     className="screenshot-action-btn"
-                    title={isLocked ? "解锁" : "锁定"}
-                    style={{ color: isLocked ? '#d97706' : '#64748b', borderColor: isLocked ? '#fcd34d' : 'transparent', background: isLocked ? '#fffbeb' : 'rgba(255,255,255,0.9)' }}
+                    title={isLocked ? '解锁' : '锁定'}
                   >
                     {isLocked ? '🔒' : '🔓'}
                   </button>
-
-                  {/* Delete Button */}
                   {!isLocked && (
                     <button
+                      type="button"
                       className="screenshot-action-btn"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleRemoveScreenshot(index);
                       }}
                       title="删除截图"
-                      style={{ color: '#ef4444' }}
                     >
                       ×
                     </button>
                   )}
                 </div>
 
-                {/* Preview Area */}
-                <div className="screenshot-preview" style={{ height: '120px', overflow: 'hidden', background: '#f8fafc', position: 'relative' }}>
+                <div className="screenshot-preview">
                   {screenshot.url ? (
                     screenshot.url.startsWith('component:') || screenshot.isComponent ? (
                       <div className="screenshot-thumbnail-page" style={{ width: '100%', height: '100%' }}>
@@ -159,15 +144,17 @@ export const ScreenshotManager = memo(function ScreenshotManager({
                           src={getPreviewSrc(screenshot)}
                           className="screenshot-thumbnail-iframe"
                           style={{
-                            width: '400%', height: '400%',
-                            transform: 'scale(0.25)', transformOrigin: '0 0',
-                            border: 'none', pointerEvents: 'none'
+                            width: '400%',
+                            height: '400%',
+                            transform: 'scale(0.25)',
+                            transformOrigin: '0 0',
+                            border: 'none',
+                            pointerEvents: 'none',
                           }}
                           title="Preview"
                           scrolling="no"
                         />
-                        {/* Overlay to catch clicks */}
-                        <div style={{ position: 'absolute', inset: 0, zIndex: 10 }}></div>
+                        <div style={{ position: 'absolute', inset: 0, zIndex: 10 }} />
                       </div>
                     ) : (
                       <img
@@ -182,20 +169,16 @@ export const ScreenshotManager = memo(function ScreenshotManager({
                     )
                   ) : (
                     <div className="screenshot-placeholder">
-                      <span style={{ fontSize: '24px' }}>📷</span>
+                      <span>📷</span>
                       <p>暂无图片</p>
                     </div>
                   )}
                 </div>
 
-                {/* Info Inputs */}
-                <div className="screenshot-info" style={{ padding: '8px' }}>
+                <div className="screenshot-info">
                   {screenshot.pageName && (
-                    <div className="screenshot-page-name" style={{ fontSize: '12px', color: '#64748b', marginBottom: '4px' }}>
-                      📄 {screenshot.pageName}
-                    </div>
+                    <div className="screenshot-page-name">📄 {screenshot.pageName}</div>
                   )}
-
                   <input
                     type="text"
                     className="screenshot-title"
@@ -203,7 +186,6 @@ export const ScreenshotManager = memo(function ScreenshotManager({
                     onChange={(e) => handleUpdateScreenshot(index, 'title', e.target.value)}
                     placeholder="截图标题"
                     disabled={isLocked}
-                    style={{ fontWeight: 600, width: '100%', marginBottom: '4px', border: 'none', background: 'transparent' }}
                   />
                   {!screenshot.url.startsWith('component:') && (
                     <input
@@ -211,19 +193,17 @@ export const ScreenshotManager = memo(function ScreenshotManager({
                       className="screenshot-url"
                       value={screenshot.url}
                       onChange={(e) => handleUpdateScreenshot(index, 'url', e.target.value)}
-                      placeholder="图片URL"
+                      placeholder="图片 URL"
                       disabled={isLocked}
-                      style={{ fontSize: '11px', color: '#94a3b8', width: '100%', marginBottom: '4px', border: 'none', background: 'transparent' }}
                     />
                   )}
                   <textarea
                     className="screenshot-description"
                     value={screenshot.description || ''}
                     onChange={(e) => handleUpdateScreenshot(index, 'description', e.target.value)}
-                    placeholder="添加描述..."
+                    placeholder="添加描述…"
                     rows={2}
                     disabled={isLocked}
-                    style={{ fontSize: '12px', width: '100%', resize: 'none', border: 'none', background: 'transparent', color: '#64748b' }}
                   />
                 </div>
               </div>
@@ -231,6 +211,6 @@ export const ScreenshotManager = memo(function ScreenshotManager({
           })}
         </div>
       )}
-    </div>
+    </Card>
   );
 });

@@ -17,45 +17,48 @@ export function NodeSelector({ currentNodeId, allNodes, onSelect, excludeIds = [
     const inputRef = useRef<HTMLInputElement>(null);
     const [position, setPosition] = useState<{ top: number, left: number, width: number } | null>(null);
 
-    // Calculate position
     const updatePosition = () => {
         if (wrapperRef.current) {
             const rect = wrapperRef.current.getBoundingClientRect();
-            // Position below the button
+            const estimatedHeight = 248;
+            const openUpward = rect.bottom + estimatedHeight + 8 > window.innerHeight && rect.top > estimatedHeight;
             setPosition({
-                top: rect.bottom + window.scrollY + 4, // 4px gap
-                left: rect.left + window.scrollX,
-                width: rect.width
+                top: openUpward ? Math.max(8, rect.top - estimatedHeight - 4) : rect.bottom + 4,
+                left: rect.left,
+                width: rect.width,
             });
         }
     };
 
-    // Close when clicking outside
     useEffect(() => {
         function handleClickOutside(event: MouseEvent) {
-            // Check if click is on the button wrapper
             if (wrapperRef.current && wrapperRef.current.contains(event.target as globalThis.Node)) {
                 return;
             }
-
-            // Check if click is inside the portal dropdown
-            // Note: The portal content is not inside wrapperRef in DOM structure but we can check target
             const dropdown = document.querySelector('.selector-dropdown-portal');
             if (dropdown && dropdown.contains(event.target as globalThis.Node)) {
                 return;
             }
-
             setIsOpen(false);
         }
 
+        function handleKeyDown(event: KeyboardEvent) {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                setIsOpen(false);
+            }
+        }
+
         if (isOpen) {
-            document.addEventListener("mousedown", handleClickOutside);
+            document.addEventListener('mousedown', handleClickOutside);
+            window.addEventListener('keydown', handleKeyDown);
             window.addEventListener('resize', updatePosition);
-            window.addEventListener('scroll', updatePosition, true); // Capture scroll to handle parent scrolling
+            window.addEventListener('scroll', updatePosition, true);
         }
 
         return () => {
-            document.removeEventListener("mousedown", handleClickOutside);
+            document.removeEventListener('mousedown', handleClickOutside);
+            window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('resize', updatePosition);
             window.removeEventListener('scroll', updatePosition, true);
         };
@@ -99,12 +102,11 @@ export function NodeSelector({ currentNodeId, allNodes, onSelect, excludeIds = [
                 <div
                     className="selector-dropdown selector-dropdown-portal"
                     style={{
-                        position: 'fixed', // Use fixed to stick to viewport, avoiding parent overflow clipping
-                        top: position.top - window.scrollY, // Adjust if using fixed
-                        left: position.left - window.scrollX,
+                        position: 'fixed',
+                        top: position.top,
+                        left: position.left,
                         width: position.width,
-                        zIndex: 9999, // Ensure it's on top of everything
-                        // Keep other styles from CSS class
+                        zIndex: 'var(--z-popover, 1100)',
                     }}
                 >
                     <input
