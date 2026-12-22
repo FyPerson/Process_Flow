@@ -1,12 +1,10 @@
-// 草稿恢复弹窗（阶段 4 P4E；P4 统一 Portal 挂 document.body + 亮洁令牌样式）
+// 草稿恢复弹窗（阶段 4 P4E；P4 统一 Portal 挂 document.body + 亮洁令牌 + 模态焦点管理）
 //
-// 触发场景：
-// 1. 打开服务端画布 → GET /api/canvases/:cid/draft 命中（baseVersion 与 currentVersion 比较）
-// 2. 一次性 localStorage 迁移检测命中（旧 'saved-flow-data'）
-//
-// 用户三选一：恢复 / 稍后再说 / 放弃草稿
+// 用户三选一：恢复 / 稍后再说 / 放弃草稿（保留不隐式 Escape 关闭策略）
 
+import { useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useModalFocusTrap } from '../ui';
 import './styles.css';
 
 export interface DraftRecoveryInfo {
@@ -31,12 +29,22 @@ function formatTime(ts: number): string {
 export function DraftRecoveryDialog({ info, onRestore, onDiscard, onKeep }: Props) {
   const isOutdated = info.source === 'server' && info.baseVersion < info.currentVersion;
   const isLegacy = info.source === 'legacy_local_storage';
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const keepBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // R1：默认聚焦安全的「稍后再说」按钮，限制 Tab 循环，关闭恢复原焦点；不绑定 Escape 保留显式三选一
+  useModalFocusTrap({
+    active: true,
+    containerRef: dialogRef,
+    initialFocusRef: keepBtnRef,
+  });
 
   if (typeof document === 'undefined') return null;
 
   return createPortal(
     <div className="draft-recovery-overlay" role="presentation">
       <div
+        ref={dialogRef}
         className="draft-recovery-dialog"
         role="dialog"
         aria-modal="true"
@@ -71,7 +79,12 @@ export function DraftRecoveryDialog({ info, onRestore, onDiscard, onKeep }: Prop
           >
             恢复草稿
           </button>
-          <button type="button" className="draft-recovery-btn" onClick={onKeep}>
+          <button
+            ref={keepBtnRef}
+            type="button"
+            className="draft-recovery-btn"
+            onClick={onKeep}
+          >
             稍后再说
           </button>
           <button

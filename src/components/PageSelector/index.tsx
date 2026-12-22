@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackdropClickClose } from '../useBackdropClickClose';
+import { useModalFocusTrap } from '../ui';
 import './styles.css';
 
 export interface PageOption {
@@ -12,7 +13,6 @@ export interface PageOption {
   thumbnail?: string;
 }
 
-// 页面组件映射表
 export const PAGE_OPTIONS: PageOption[] = [
   {
     id: 'TightProjectApplyPage',
@@ -89,19 +89,15 @@ interface PageSelectorProps {
 
 export function PageSelector({ visible, onSelect, onClose }: Omit<PageSelectorProps, 'triggerRef'>) {
   const backdropHandlers = useBackdropClickClose(onClose);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    if (!visible) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, onClose]);
+  useModalFocusTrap({
+    active: visible,
+    containerRef: dialogRef,
+    initialFocusRef: closeBtnRef,
+    onEscape: onClose,
+  });
 
   if (!visible || typeof document === 'undefined') return null;
 
@@ -112,6 +108,7 @@ export function PageSelector({ visible, onSelect, onClose }: Omit<PageSelectorPr
       onMouseUp={backdropHandlers.onMouseUp}
     >
       <div
+        ref={dialogRef}
         className="page-selector-popover"
         role="dialog"
         aria-modal="true"
@@ -123,6 +120,7 @@ export function PageSelector({ visible, onSelect, onClose }: Omit<PageSelectorPr
             选择关联页面
           </span>
           <button
+            ref={closeBtnRef}
             type="button"
             className="page-selector-close"
             onClick={onClose}

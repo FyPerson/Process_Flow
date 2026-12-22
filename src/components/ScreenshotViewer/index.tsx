@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackdropClickClose } from '../useBackdropClickClose';
+import { useModalFocusTrap } from '../ui';
 import './styles.css';
 
 interface ScreenshotViewerProps {
@@ -16,33 +17,29 @@ interface ScreenshotViewerProps {
 }
 
 export function ScreenshotViewer({ screenshot, visible, onClose }: ScreenshotViewerProps) {
+  const isOpen = visible && Boolean(screenshot);
   const backdropHandlers = useBackdropClickClose(onClose);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  // R3：渲染、滚动锁与焦点/Escape 监听统一绑定到 isOpen，并恢复原 overflow 值
   useEffect(() => {
-    if (visible) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = '';
+      document.body.style.overflow = prevOverflow;
     };
-  }, [visible, screenshot]);
+  }, [isOpen]);
 
-  useEffect(() => {
-    if (!visible) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, onClose]);
+  useModalFocusTrap({
+    active: isOpen,
+    containerRef: dialogRef,
+    initialFocusRef: closeBtnRef,
+    onEscape: onClose,
+  });
 
-  if (!visible || !screenshot || typeof document === 'undefined') {
+  if (!isOpen || !screenshot || typeof document === 'undefined') {
     return null;
   }
 
@@ -56,6 +53,7 @@ export function ScreenshotViewer({ screenshot, visible, onClose }: ScreenshotVie
       onMouseUp={backdropHandlers.onMouseUp}
     >
       <div
+        ref={dialogRef}
         className="screenshot-viewer-content"
         role="dialog"
         aria-modal="true"
@@ -65,6 +63,7 @@ export function ScreenshotViewer({ screenshot, visible, onClose }: ScreenshotVie
         <div className="screenshot-viewer-header">
           <h3 id="screenshot-viewer-title">{screenshot.title || '页面预览'}</h3>
           <button
+            ref={closeBtnRef}
             type="button"
             className="screenshot-viewer-close"
             onClick={onClose}

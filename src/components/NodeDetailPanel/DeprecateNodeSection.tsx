@@ -14,7 +14,7 @@ import type { Node } from '@xyflow/react';
 import type { FlowNodeData, NodeUpdateParams } from '../../types/flow';
 import { formatDeprecatedAt, formatDeprecatedTooltip } from '../../utils/formatDeprecated';
 import { useBackdropClickClose } from '../useBackdropClickClose';
-import { Card } from '../ui';
+import { Card, useModalFocusTrap } from '../ui';
 
 interface DeprecateNodeSectionProps {
   nodeData: FlowNodeData;
@@ -130,41 +130,13 @@ function DeprecateConfirmDialog({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    // R2：打开不可逆操作确认弹窗时默认聚焦「取消」，并在弹窗内约束 Tab 循环
-    cancelBtnRef.current?.focus();
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onCancel();
-        return;
-      }
-      if (e.key === 'Tab' && dialogRef.current) {
-        const focusables = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement;
-        if (e.shiftKey) {
-          if (active === first || !dialogRef.current.contains(active)) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else if (active === last || !dialogRef.current.contains(active)) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onCancel]);
+  // P4 R1 + R2：接入统一活动弹窗栈，仅栈顶弹窗响应 Escape 与 Tab 循环，关闭自动恢复焦点
+  useModalFocusTrap({
+    active: true,
+    containerRef: dialogRef,
+    initialFocusRef: cancelBtnRef,
+    onEscape: onCancel,
+  });
 
   if (typeof document === 'undefined') return null;
 
