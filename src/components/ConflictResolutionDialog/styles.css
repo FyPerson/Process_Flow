@@ -1,43 +1,44 @@
-/* Day 4 F-9：ConflictResolutionDialog 样式
+/* Day 4 F-9 + P4 亮洁令牌统一：ConflictResolutionDialog 样式
  * Portal 挂 document.body / aria-modal=true / 不用 backdrop-filter / 少动画 */
 
 .conflict-dialog-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(15, 23, 42, 0.42);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 4000;
-  /* 高于 DraftRecoveryDialog (2000) 和 Toast (3000) */
+  z-index: var(--z-modal-critical, 4000);
 }
 
 .conflict-dialog {
-  background: #ffffff;
-  border-radius: 8px;
-  padding: 24px 28px;
-  max-width: 600px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-lg, 14px);
+  padding: 22px 24px;
+  max-width: 580px;
   width: 90%;
   max-height: 80vh;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
-  font-family: inherit;
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-sans);
+  color: var(--text-primary, #182230);
 }
 
 .conflict-dialog-title {
-  margin: 0 0 16px 0;
-  font-size: 18px;
+  margin: 0 0 14px 0;
+  font-size: 16.5px;
   font-weight: 600;
-  color: #b91c1c;
+  color: var(--danger, #dc2626);
 }
 
 .conflict-dialog-body {
   flex: 1;
   overflow-y: auto;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.6;
-  color: #374151;
+  color: var(--text-secondary, #475467);
 }
 
 .conflict-dialog-summary {
@@ -45,16 +46,17 @@
 }
 
 .conflict-dialog-summary strong {
-  color: #b91c1c;
+  color: var(--danger, #dc2626);
 }
 
 .conflict-dialog-fallback {
-  background: #fef3c7;
-  border-left: 3px solid #f59e0b;
-  padding: 10px 14px;
-  font-size: 13px;
-  color: #78350f;
-  border-radius: 4px;
+  background: var(--warning-bg, #fffbeb);
+  border: 1px solid var(--warning-border, #fde68a);
+  border-left: 3px solid var(--warning, #b45309);
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--warning, #b45309);
+  border-radius: var(--radius-sm, 8px);
   margin: 12px 0;
 }
 
@@ -64,17 +66,18 @@
   list-style: none;
   max-height: 240px;
   overflow-y: auto;
-  border: 1px solid #e5e7eb;
-  border-radius: 4px;
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-surface-soft, #f8fafc);
 }
 
 .conflict-dialog-list-item {
   padding: 8px 12px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--border-soft, #ebf0f5);
   display: flex;
   flex-wrap: wrap;
   gap: 6px 12px;
-  font-size: 13px;
+  font-size: 12.5px;
   align-items: baseline;
 }
 
@@ -84,59 +87,62 @@
 
 .conflict-dialog-list-type {
   font-weight: 600;
-  color: #b91c1c;
+  color: var(--danger, #dc2626);
   flex-basis: 100%;
 }
 
 .conflict-dialog-list-meta {
-  color: #6b7280;
+  color: var(--text-muted, #667085);
   font-size: 12px;
 }
 
 .conflict-dialog-list-meta code {
-  background: #f3f4f6;
-  padding: 1px 4px;
-  border-radius: 3px;
-  font-family: 'JetBrains Mono', 'Consolas', monospace;
+  background: var(--bg-muted, #eef2f6);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
 }
 
 .conflict-dialog-list-message {
-  color: #374151;
+  color: var(--text-secondary, #475467);
   font-size: 12px;
   font-style: italic;
 }
 
 .conflict-dialog-help {
-  margin: 16px 0 0 0;
+  margin: 14px 0 0 0;
   padding: 10px 12px;
-  background: #f9fafb;
-  border-radius: 4px;
+  background: var(--bg-surface-soft, #f8fafc);
+  border: 1px solid var(--border-soft, #ebf0f5);
+  border-radius: var(--radius-sm, 8px);
   font-size: 12px;
-  color: #4b5563;
+  color: var(--text-muted, #667085);
 }
 
 .conflict-dialog-actions {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
-  margin-top: 20px;
+  margin-top: 18px;
   flex-wrap: wrap;
 }
 
 .conflict-dialog-btn {
-  padding: 8px 16px;
+  padding: 7px 14px;
   font-size: 13px;
-  border: 1px solid #d1d5db;
-  background: #ffffff;
-  color: #374151;
-  border-radius: 4px;
+  font-weight: 500;
+  border: 1px solid var(--border, #dde5ee);
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-secondary, #475467);
+  border-radius: var(--radius-sm, 8px);
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
   font-family: inherit;
 }
 
 .conflict-dialog-btn:hover:not(:disabled) {
-  background: #f3f4f6;
+  background: var(--bg-surface-hover, #f1f5f9);
+  border-color: var(--border-strong, #c8d3e0);
 }
 
 .conflict-dialog-btn:disabled {
@@ -145,20 +151,22 @@
 }
 
 .conflict-dialog-btn--primary {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--accent, #0f7f8d);
+  border-color: var(--accent, #0f7f8d);
   color: #ffffff;
 }
 
 .conflict-dialog-btn--primary:hover:not(:disabled) {
-  background: #1d4ed8;
+  background: var(--accent-hover, #0c6a76);
+  border-color: var(--accent-hover, #0c6a76);
 }
 
 .conflict-dialog-btn--ghost {
   border-color: transparent;
-  color: #6b7280;
+  color: var(--text-muted, #667085);
 }
 
 .conflict-dialog-btn--ghost:hover:not(:disabled) {
-  background: #f3f4f6;
+  background: var(--bg-surface-hover, #f1f5f9);
+  border-color: transparent;
 }

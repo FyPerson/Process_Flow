@@ -1,24 +1,23 @@
-/* Day 4 F-8 + M5：Toast 样式（Portal 挂 document.body / 少动画 / 不用 backdrop-filter） */
+/* Day 4 F-8 + P4 亮洁令牌统一：Toast 样式（Portal 挂 document.body / 少动画 / 不用 backdrop-filter） */
 
 .toast-host {
   position: fixed;
-  bottom: 20px;
-  right: 20px;
+  bottom: 48px;
+  right: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 3000;
-  /* z-index 高于 DraftRecoveryDialog (2000)，但弹窗组件用更高的 z-index 4000 + portal */
+  z-index: var(--z-toast, 3000);
   pointer-events: none;
-  /* 容器不抢点击；只 toast item 接收点击 */
-  max-width: 420px;
+  max-width: 400px;
 }
 
 .toast-item {
   pointer-events: auto;
-  background: #ffffff;
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--shadow-md);
   padding: 10px 14px;
   font-size: 13px;
   line-height: 1.5;
@@ -38,19 +37,24 @@
 }
 
 .toast-item--info {
-  border-left-color: #2563eb;
-  color: #1e3a8a;
+  border-left-color: var(--accent, #0f7f8d);
+  color: var(--text-primary, #182230);
 }
 
 .toast-item--success {
-  border-left-color: #16a34a;
-  color: #166534;
+  border-left-color: var(--success, #15803d);
+  color: var(--success, #15803d);
+  background: var(--success-bg, #ecfdf3);
+  border-color: var(--success-border, #bbf7d0);
+  border-left-color: var(--success, #15803d);
 }
 
 .toast-item--warning {
-  border-left-color: #f59e0b;
-  color: #78350f;
-  background: #fffbeb;
+  border-left-color: var(--warning, #b45309);
+  color: var(--warning, #b45309);
+  background: var(--warning-bg, #fffbeb);
+  border-color: var(--warning-border, #fde68a);
+  border-left-color: var(--warning, #b45309);
 }
 
 .toast-item__main {
@@ -85,7 +89,7 @@
   margin-top: 4px;
   background: transparent;
   border: none;
-  color: #2563eb;
+  color: var(--accent, #0f7f8d);
   font-size: 12px;
   cursor: pointer;
   padding: 0;
@@ -93,16 +97,18 @@
 }
 
 .toast-item__expand:hover {
-  color: #1d4ed8;
+  color: var(--accent-hover, #0c6a76);
 }
 
 .toast-item__detail {
   margin-top: 6px;
   padding: 6px 8px;
-  background: rgba(0, 0, 0, 0.04);
-  border-radius: 4px;
+  background: var(--bg-surface-soft, #f8fafc);
+  border: 1px solid var(--border-soft, #ebf0f5);
+  border-radius: var(--radius-xs, 5px);
   font-size: 12px;
-  font-family: 'JetBrains Mono', 'Consolas', monospace;
+  font-family: var(--font-mono);
+  color: var(--text-secondary, #475467);
   max-height: 200px;
   overflow-y: auto;
   word-break: break-all;

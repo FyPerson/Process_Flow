@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackdropClickClose } from '../useBackdropClickClose';
 import './styles.css';
 
 interface ScreenshotViewerProps {
@@ -15,6 +16,8 @@ interface ScreenshotViewerProps {
 }
 
 export function ScreenshotViewer({ screenshot, visible, onClose }: ScreenshotViewerProps) {
+  const backdropHandlers = useBackdropClickClose(onClose);
+
   useEffect(() => {
     if (visible) {
       document.body.style.overflow = 'hidden';
@@ -26,7 +29,20 @@ export function ScreenshotViewer({ screenshot, visible, onClose }: ScreenshotVie
     };
   }, [visible, screenshot]);
 
-  if (!visible || !screenshot) {
+  useEffect(() => {
+    if (!visible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [visible, onClose]);
+
+  if (!visible || !screenshot || typeof document === 'undefined') {
     return null;
   }
 
@@ -34,11 +50,26 @@ export function ScreenshotViewer({ screenshot, visible, onClose }: ScreenshotVie
     screenshot.componentType === 'page' || screenshot.url?.startsWith('component:');
 
   const content = (
-    <div className="screenshot-viewer-overlay" onClick={onClose}>
-      <div className="screenshot-viewer-content" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="screenshot-viewer-overlay"
+      onMouseDown={backdropHandlers.onMouseDown}
+      onMouseUp={backdropHandlers.onMouseUp}
+    >
+      <div
+        className="screenshot-viewer-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="screenshot-viewer-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="screenshot-viewer-header">
-          <h3>{screenshot.title}</h3>
-          <button className="screenshot-viewer-close" onClick={onClose}>
+          <h3 id="screenshot-viewer-title">{screenshot.title || '页面预览'}</h3>
+          <button
+            type="button"
+            className="screenshot-viewer-close"
+            onClick={onClose}
+            aria-label="关闭预览"
+          >
             ×
           </button>
         </div>

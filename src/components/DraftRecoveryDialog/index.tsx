@@ -1,27 +1,18 @@
-// 草稿恢复弹窗（阶段 4 P4E，方案 §4.6 + 判断点 2/3）
+// 草稿恢复弹窗（阶段 4 P4E；P4 统一 Portal 挂 document.body + 亮洁令牌样式）
 //
 // 触发场景：
 // 1. 打开服务端画布 → GET /api/canvases/:cid/draft 命中（baseVersion 与 currentVersion 比较）
 // 2. 一次性 localStorage 迁移检测命中（旧 'saved-flow-data'）
 //
-// 用户三选一：
-// - 恢复：用 draft.data 替换当前 project（如果 draft.baseVersion < currentVersion 则 toast 警告
-//   "主版本已被他人推进；保存时若服务端拒绝（409），需手动比对"——判断点 2 决策）
-// - 放弃：DELETE /api/canvases/:cid/draft（或 removeItem localStorage）
-// - 留着：关闭弹窗（草稿不删，下次打开仍弹）
-//
-// XSS 安全：所有用户内容用 React 文本节点渲染，不用 dangerouslySetInnerHTML
+// 用户三选一：恢复 / 稍后再说 / 放弃草稿
 
+import { createPortal } from 'react-dom';
 import './styles.css';
 
 export interface DraftRecoveryInfo {
-  /** 草稿基于的版本号（来自 drafts.base_version）*/
   baseVersion: number;
-  /** 当前主版本（用于显示"基于过期版本"警告）*/
   currentVersion: number;
-  /** 草稿保存时间戳 */
   savedAt: number;
-  /** 来源：服务端 drafts 表 / localStorage 迁移 */
   source: 'server' | 'legacy_local_storage';
 }
 
@@ -41,10 +32,17 @@ export function DraftRecoveryDialog({ info, onRestore, onDiscard, onKeep }: Prop
   const isOutdated = info.source === 'server' && info.baseVersion < info.currentVersion;
   const isLegacy = info.source === 'legacy_local_storage';
 
-  return (
-    <div className="draft-recovery-overlay" role="dialog" aria-modal="true">
-      <div className="draft-recovery-dialog">
-        <h3 className="draft-recovery-title">
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div className="draft-recovery-overlay" role="presentation">
+      <div
+        className="draft-recovery-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="draft-recovery-title"
+      >
+        <h3 id="draft-recovery-title" className="draft-recovery-title">
           {isLegacy ? '检测到本地草稿（旧版）' : '检测到未保存的草稿'}
         </h3>
         <div className="draft-recovery-body">
@@ -73,11 +71,7 @@ export function DraftRecoveryDialog({ info, onRestore, onDiscard, onKeep }: Prop
           >
             恢复草稿
           </button>
-          <button
-            type="button"
-            className="draft-recovery-btn"
-            onClick={onKeep}
-          >
+          <button type="button" className="draft-recovery-btn" onClick={onKeep}>
             稍后再说
           </button>
           <button
@@ -89,6 +83,7 @@ export function DraftRecoveryDialog({ info, onRestore, onDiscard, onKeep }: Prop
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

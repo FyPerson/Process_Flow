@@ -1,5 +1,6 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackdropClickClose } from '../useBackdropClickClose';
 import './styles.css';
 
 export interface PageOption {
@@ -87,71 +88,77 @@ interface PageSelectorProps {
 }
 
 export function PageSelector({ visible, onSelect, onClose }: Omit<PageSelectorProps, 'triggerRef'>) {
-  // Use generic ref for click outside
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const backdropHandlers = useBackdropClickClose(onClose);
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      // If clicking on overlay (outside the modal content)
-      if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) {
+    if (!visible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
         onClose();
       }
     };
-
-    if (visible) {
-      // Add small timeout to prevent immediate closing if the trigger click bubbles up
-      setTimeout(() => {
-        document.addEventListener('mousedown', handleClickOutside);
-      }, 0);
-
-      return () => {
-        document.removeEventListener('mousedown', handleClickOutside);
-      };
-    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [visible, onClose]);
 
-  if (!visible) return null;
+  if (!visible || typeof document === 'undefined') return null;
 
-  const popoverContent = (
-    <>
-      <div className="page-selector-overlay" />
+  return createPortal(
+    <div
+      className="page-selector-overlay"
+      onMouseDown={backdropHandlers.onMouseDown}
+      onMouseUp={backdropHandlers.onMouseUp}
+    >
       <div
         className="page-selector-popover"
-        ref={popoverRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="page-selector-title"
+        onClick={(e) => e.stopPropagation()}
       >
-        <div className="page-selector-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span className="page-selector-title">选择关联页面</span>
+        <div className="page-selector-header">
+          <span id="page-selector-title" className="page-selector-title">
+            选择关联页面
+          </span>
           <button
+            type="button"
+            className="page-selector-close"
             onClick={onClose}
-            style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '18px', color: '#94a3b8', padding: '4px' }}
+            aria-label="关闭页面选择器"
           >
             ×
           </button>
         </div>
         <div className="page-selector-list">
           {PAGE_OPTIONS.map((page) => (
-            <div
+            <button
               key={page.id}
+              type="button"
               className="page-selector-item"
               onClick={() => {
                 onSelect(page);
                 onClose();
               }}
             >
-              <div className="page-selector-item-icon">📄</div>
+              <div className="page-selector-item-icon" aria-hidden="true">
+                📄
+              </div>
               <div className="page-selector-item-content">
                 <div className="page-selector-item-title">{page.title}</div>
                 {page.description && (
                   <div className="page-selector-item-description">{page.description}</div>
                 )}
               </div>
-              <div className="page-selector-item-arrow">→</div>
-            </div>
+              <div className="page-selector-item-arrow" aria-hidden="true">
+                →
+              </div>
+            </button>
           ))}
         </div>
       </div>
-    </>
+    </div>,
+    document.body,
   );
-
-  return createPortal(popoverContent, document.body);
 }
