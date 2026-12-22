@@ -9,202 +9,7 @@
   overflow: hidden;
 }
 
-/* Sidebar Area - Absolute Positioned Overlay（P2 替换为悬浮 Dock；P1 先避开底部 38px 标签栏） */
-.flow-sidebar {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: var(--tabbar-h, 38px);
-  width: 240px;
-  background: rgba(255, 255, 255, 0.95);
-  /* Slightly more opaque */
-  border-right: 1px solid #e2e8f0;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  z-index: 100;
-  /* Above canvas */
-  display: flex;
-  flex-direction: column;
-  transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 4px 0 6px -1px rgba(0, 0, 0, 0.05);
-  padding: 12px;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-.flow-sidebar.collapsed {
-  width: 60px;
-  padding: 12px 8px;
-}
-
-/* Sidebar Toggle Header */
-.sidebar-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid #e2e8f0;
-  height: 32px;
-  /* Ensure consistent height */
-}
-
-.sidebar-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #475569;
-  white-space: nowrap;
-  padding-left: 4px;
-}
-
-.sidebar-toggle-btn {
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: 4px;
-  transition: all 0.2s;
-  font-size: 12px;
-}
-
-.sidebar-toggle-btn:hover {
-  background: #f1f5f9;
-  color: #475569;
-}
-
-.flow-sidebar.collapsed .sidebar-header {
-  justify-content: center;
-}
-
-/* Inner Controls Group */
-.flow-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-}
-
-/* Control Sections */
-.control-section {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-}
-
-.section-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: #94a3b8;
-  text-transform: uppercase;
-  margin-bottom: 4px;
-  padding-left: 8px;
-  letter-spacing: 0.05em;
-}
-
-.flow-sidebar.collapsed .section-title {
-  display: none;
-}
-
-/* Base Button Style */
-.control-btn {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
-  padding: 8px 12px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: #64748b;
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  white-space: nowrap;
-  outline: none;
-  width: 100%;
-}
-
-.flow-sidebar.collapsed .control-btn {
-  justify-content: center;
-  padding: 8px;
-}
-
-.btn-icon {
-  font-size: 16px;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-}
-
-.btn-text {
-  opacity: 1;
-  transition: opacity 0.2s;
-}
-
-/* Hover Effect */
-.control-btn:hover {
-  background: #f1f5f9;
-  color: #0f172a;
-}
-
-.control-btn:active {
-  background: #e2e8f0;
-  transform: scale(0.98);
-}
-
-/* Specific variants */
-.control-btn.btn-save {
-  color: #2563eb;
-  background: rgba(37, 99, 235, 0.05);
-}
-
-.control-btn.btn-save:hover {
-  background: rgba(37, 99, 235, 0.1);
-}
-
-.control-btn.btn-export,
-.control-btn.btn-import {
-  color: #059669;
-}
-
-.control-btn.btn-export:hover,
-.control-btn.btn-import:hover {
-  background: rgba(16, 185, 129, 0.1);
-}
-
-.control-btn.btn-node {
-  color: #4f46e5;
-}
-
-.control-btn.btn-node:hover {
-  background: rgba(79, 70, 229, 0.1);
-}
-
-.control-btn.btn-group {
-  color: #7c3aed;
-  background: rgba(124, 58, 237, 0.05);
-}
-
-.control-btn.btn-group:hover {
-  background: rgba(124, 58, 237, 0.1);
-}
-
-/* Divider */
-.divider {
-  height: 1px !important;
-  width: 100% !important;
-  background: #e2e8f0 !important;
-  margin: 2px 0 !important;
-}
-
-/* dedicated Canvas Area (P1 + S0 R5：flex:1 占满底栏上方全部空间，沿用全局唯一 --detail-panel-width) */
+/* dedicated Canvas Area（沿用全局唯一 --detail-panel-width） */
 .canvas-area {
   position: relative;
   flex: 1;
@@ -214,160 +19,335 @@
   background-color: var(--bg-canvas, #f6f9fc);
 }
 
-/* React Flow 样式覆盖 */
-.flow-canvas-container .react-flow .react-flow__background {
-  background-color: transparent;
+/* =====================================================================
+   P2：悬浮左侧工具 Dock（默认 50px 图标条，展开 164px；只读态不渲染）
+   ===================================================================== */
+.flow-dock {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 50px;
+  max-height: calc(100% - 76px);
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  z-index: var(--z-canvas-float, 20);
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.flow-canvas-container .react-flow__controls {
-  background: rgba(30, 41, 59, 0.9);
-  border: 1px solid rgba(100, 116, 139, 0.3);
-  border-radius: 8px;
+.flow-dock.expanded {
+  width: 164px;
+  padding: 8px;
+}
+
+.flow-dock::-webkit-scrollbar {
+  width: 4px;
+}
+
+.flow-dock::-webkit-scrollbar-thumb {
+  background: var(--border-strong, #c8d3e0);
+  border-radius: 999px;
+}
+
+.dock-header {
+  display: flex;
+  align-items: center;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border-soft, #ebf0f5);
+}
+
+.dock-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 6px;
+  background: var(--bg-surface-soft, #f8fafc);
+  border: 1px solid var(--border-soft, #ebf0f5);
+  border-radius: var(--radius-xs, 5px);
+  color: var(--text-secondary, #475467);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.flow-dock.expanded .dock-toggle-btn {
+  justify-content: flex-start;
+  padding: 0 8px;
+}
+
+.dock-toggle-btn:hover {
+  background: var(--bg-surface-hover, #f1f5f9);
+  border-color: var(--border, #dde5ee);
+  color: var(--text-primary, #182230);
+}
+
+.dock-header-title {
+  white-space: nowrap;
+}
+
+.dock-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dock-section {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dock-section-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted, #667085);
+  padding: 2px 8px 2px;
+  letter-spacing: 0.04em;
+  user-select: none;
+}
+
+.dock-divider {
+  height: 1px;
+  background: var(--border-soft, #ebf0f5);
+  margin: 3px 2px;
+}
+
+.dock-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 5px);
+  color: var(--text-secondary, #475467);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.flow-dock.expanded .dock-btn {
+  justify-content: flex-start;
+  padding: 0 8px;
+}
+
+.dock-btn:hover:not(:disabled) {
+  background: var(--bg-surface-hover, #f1f5f9);
+  color: var(--text-primary, #182230);
+}
+
+.dock-btn:active:not(:disabled) {
+  background: var(--bg-muted, #eef2f6);
+}
+
+.dock-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.dock-btn-icon {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.dock-btn-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-btn-node:hover:not(:disabled) {
+  background: var(--accent-soft, #e7f6f8);
+  color: var(--accent, #0f7f8d);
+}
+
+.dock-btn-lane {
+  color: var(--accent, #0f7f8d);
+}
+
+.dock-btn-lane:hover:not(:disabled) {
+  background: var(--accent-soft, #e7f6f8);
+  border-color: var(--accent-border, #9fd8df);
+  color: var(--accent-hover, #0c6a76);
+}
+
+.dock-btn-group:hover:not(:disabled) {
+  background: var(--bg-surface-hover, #f1f5f9);
+  color: var(--text-primary, #182230);
+}
+
+.dock-btn-danger:hover:not(:disabled) {
+  background: var(--danger-bg, #fef2f2);
+  color: var(--danger, #dc2626);
+}
+
+.dock-btn-import {
+  color: var(--success, #15803d);
+}
+
+.dock-btn-import:hover:not(:disabled) {
+  background: var(--success-bg, #ecfdf3);
+  color: var(--success, #15803d);
+}
+
+/* =====================================================================
+   P2：左下角亮洁缩放控制条
+   ===================================================================== */
+.react-flow__panel.canvas-control-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  margin: 0 0 12px 12px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
+}
+
+.canvas-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 5px);
+  background: transparent;
+  color: var(--text-secondary, #475467);
+  font-size: 15px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.canvas-ctrl-btn:hover {
+  background: var(--bg-surface-hover, #f1f5f9);
+  color: var(--text-primary, #182230);
+}
+
+.canvas-ctrl-btn.active {
+  background: var(--accent-soft, #e7f6f8);
+  border-color: var(--accent-border, #9fd8df);
+  color: var(--accent, #0f7f8d);
+}
+
+.canvas-ctrl-zoom {
+  min-width: 48px;
+  height: 28px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-xs, 5px);
+  background: transparent;
+  color: var(--text-primary, #182230);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.canvas-ctrl-zoom:hover {
+  background: var(--bg-surface-hover, #f1f5f9);
+  color: var(--accent, #0f7f8d);
+}
+
+.canvas-ctrl-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border-soft, #ebf0f5);
+  margin: 0 3px;
+}
+
+/* =====================================================================
+   P2 + S0 R4：右下角唯一外层堆叠 Panel（SystemStatusLegend + MiniMap）
+   ===================================================================== */
+.react-flow__panel.canvas-bottom-right-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 0 14px 26px 0;
+  pointer-events: none;
+  transition: margin-right 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.react-flow__panel.canvas-bottom-right-stack.with-detail-panel {
+  margin-right: calc(var(--detail-panel-width, 480px) + 14px);
+}
+
+.canvas-bottom-right-stack .react-flow__minimap {
+  position: relative !important;
+  inset: auto !important;
+  margin: 0 !important;
+  width: 176px;
+  height: 112px;
+  pointer-events: auto;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--shadow-md);
   overflow: hidden;
 }
 
-.flow-canvas-container .react-flow__controls-button {
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  width: 28px;
-  height: 28px;
-}
-
-.flow-canvas-container .react-flow__controls-button:hover {
-  background: rgba(100, 116, 139, 0.3);
-  color: #f8fafc;
-}
-
-.flow-canvas-container .react-flow__controls-button svg {
-  fill: currentColor;
-}
-
-/* Node Highlight Style for Related Nodes */
-/* Node Highlight Style for Related Nodes - Color + Glow */
-/* Process and Terminator Nodes */
-.related-node-highlight .node-process,
-.related-node-highlight .node-terminator {
-  border-color: #f97316 !important;
-  box-shadow: 0 0 12px rgba(249, 115, 22, 0.6) !important;
-  transition: all 0.3s ease;
-}
-
-/* Decision Nodes (SVG Polygon) */
-.related-node-highlight .node-decision .diamond-shape svg polygon {
-  stroke: #f97316 !important;
-  filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.6)) !important;
-  transition: all 0.3s ease;
-}
-
-/* Data Nodes (SVG Rect & Lines) */
-.related-node-highlight .node-data .data-shape svg rect,
-.related-node-highlight .node-data .data-shape svg line {
-  stroke: #f97316 !important;
-  filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.6)) !important;
-  transition: all 0.3s ease;
-}
-
-/* Group Nodes */
-.related-node-highlight .group-node {
-  border-color: #f97316 !important;
-  box-shadow: 0 0 16px rgba(249, 115, 22, 0.7) !important;
-  transition: all 0.3s ease;
-}
-
-/* Removed the badge (::after) for cleaner look */
-.related-node-highlight::after {
-  content: none;
-}
-
-/* Edge Highlight Style for Related Edges */
-.related-edge-highlight .react-flow__edge-path {
-  stroke: #f97316 !important;
-  /* Orange-500 */
-  stroke-width: 2 !important;
-  /* Soft glow for edges too */
-  filter: drop-shadow(0 0 3px rgba(249, 115, 22, 0.5)) !important;
-  opacity: 1;
-}
-
-.related-edge-highlight {
-  z-index: 999;
-}
-
-/* Source Node Highlight (Reverse Trace) - Color + Glow */
-/* Process and Terminator Nodes */
-.source-node-highlight .node-process,
-.source-node-highlight .node-terminator {
-  border-color: #22c55e !important;
-  box-shadow: 0 0 12px rgba(34, 197, 94, 0.6) !important;
-  transition: all 0.3s ease;
-}
-
-/* Decision Nodes (SVG Polygon) */
-.source-node-highlight .node-decision .diamond-shape svg polygon {
-  stroke: #22c55e !important;
-  filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.6)) !important;
-  transition: all 0.3s ease;
-}
-
-/* Data Nodes (SVG Rect & Lines) */
-.source-node-highlight .node-data .data-shape svg rect,
-.source-node-highlight .node-data .data-shape svg line {
-  stroke: #22c55e !important;
-  filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.6)) !important;
-  transition: all 0.3s ease;
-}
-
-/* Group Nodes */
-.source-node-highlight .group-node {
-  border-color: #22c55e !important;
-  box-shadow: 0 0 16px rgba(34, 197, 94, 0.7) !important;
-  transition: all 0.3s ease;
-}
-
-/* Removed the badge (::after) */
-.source-node-highlight::after {
-  content: none;
-}
-
-/* Source Edge Highlight */
-.source-edge-highlight .react-flow__edge-path {
-  stroke: #22c55e !important;
-  /* Green-500 */
-  stroke-width: 2 !important;
-  /* Soft glow for edges too */
-  filter: drop-shadow(0 0 3px rgba(34, 197, 94, 0.5)) !important;
-  opacity: 1;
-}
-
-.source-edge-highlight {
-  z-index: 999;
-}
-
-/* 给右侧详情面板与 React Flow 署名留位。只读图例不截获画布手势。 */
-.react-flow__panel.system-status-legend {
+/* 独立或嵌入态系统现状图例（不截获画布手势） */
+.react-flow__panel.system-status-legend,
+.system-status-legend--embedded {
   pointer-events: none;
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 6px 20px;
-  margin-bottom: 24px;
   padding: 10px 14px;
   background: rgba(255, 255, 255, 0.96);
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.07);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--shadow-md);
   font-size: 12px;
-  color: #475569;
+  color: var(--text-secondary, #475467);
+}
+
+.react-flow__panel.system-status-legend {
+  margin-bottom: 24px;
   transition: margin-right 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.system-status-legend.with-detail-panel {
-  margin-right: calc(15px + var(--detail-panel-width));
+.react-flow__panel.system-status-legend.with-detail-panel {
+  margin-right: calc(15px + var(--detail-panel-width, 480px));
 }
 
 .system-status-legend strong {
   grid-column: 1 / -1;
-  color: #1e293b;
+  color: var(--text-primary, #182230);
 }
 
 .system-status-legend span {
@@ -387,4 +367,244 @@
 .system-status-legend b {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+
+/* =====================================================================
+   P2 + S0 R2/R5：Ctrl+F 画布节点快速搜索浮窗
+   ===================================================================== */
+.canvas-quick-search {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 380px;
+  max-width: calc(100% - 140px);
+  z-index: 30;
+  background: rgba(255, 255, 255, 0.98);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(10px);
+  overflow: hidden;
+}
+
+.canvas-quick-search__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-soft, #ebf0f5);
+  background: var(--bg-surface-soft, #f8fafc);
+}
+
+.canvas-quick-search__icon {
+  display: inline-flex;
+  color: var(--text-muted, #667085);
+  flex-shrink: 0;
+}
+
+.canvas-quick-search__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary, #182230);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+
+.canvas-quick-search__count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #667085);
+  background: var(--bg-muted, #eef2f6);
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.canvas-quick-search__close {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-xs, 5px);
+  background: transparent;
+  color: var(--text-muted, #667085);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.canvas-quick-search__close:hover {
+  background: var(--bg-surface-hover, #f1f5f9);
+  color: var(--text-primary, #182230);
+}
+
+.canvas-quick-search__list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 5px;
+}
+
+.canvas-quick-search__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-xs, 5px);
+  background: transparent;
+  color: var(--text-primary, #182230);
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.canvas-quick-search__item:hover,
+.canvas-quick-search__item.active {
+  background: var(--accent-soft, #e7f6f8);
+  color: var(--accent, #0f7f8d);
+}
+
+.canvas-quick-search__item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.canvas-quick-search__item-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-quick-search__item-parent {
+  font-size: 11.5px;
+  color: var(--text-muted, #667085);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-quick-search__item-type {
+  font-size: 11px;
+  color: var(--text-muted, #667085);
+  background: var(--bg-muted, #eef2f6);
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.canvas-quick-search__item.active .canvas-quick-search__item-type {
+  background: rgba(15, 127, 141, 0.14);
+  color: var(--accent, #0f7f8d);
+}
+
+.canvas-quick-search__empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted, #667085);
+}
+
+/* React Flow 样式覆盖 */
+.flow-canvas-container .react-flow .react-flow__background {
+  background-color: transparent;
+}
+
+/* Node Highlight Style for Related Nodes - Color + Glow */
+.related-node-highlight .node-process,
+.related-node-highlight .node-terminator {
+  border-color: #f97316 !important;
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.6) !important;
+  transition: all 0.3s ease;
+}
+
+.related-node-highlight .node-decision .diamond-shape svg polygon {
+  stroke: #f97316 !important;
+  filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.6)) !important;
+  transition: all 0.3s ease;
+}
+
+.related-node-highlight .node-data .data-shape svg rect,
+.related-node-highlight .node-data .data-shape svg line {
+  stroke: #f97316 !important;
+  filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.6)) !important;
+  transition: all 0.3s ease;
+}
+
+.related-node-highlight .group-node {
+  border-color: #f97316 !important;
+  box-shadow: 0 0 16px rgba(249, 115, 22, 0.7) !important;
+  transition: all 0.3s ease;
+}
+
+.related-node-highlight::after {
+  content: none;
+}
+
+.related-edge-highlight .react-flow__edge-path {
+  stroke: #f97316 !important;
+  stroke-width: 2 !important;
+  filter: drop-shadow(0 0 3px rgba(249, 115, 22, 0.5)) !important;
+  opacity: 1;
+}
+
+.related-edge-highlight {
+  z-index: 999;
+}
+
+/* Source Node Highlight (Reverse Trace) - Color + Glow */
+.source-node-highlight .node-process,
+.source-node-highlight .node-terminator {
+  border-color: #22c55e !important;
+  box-shadow: 0 0 12px rgba(34, 197, 94, 0.6) !important;
+  transition: all 0.3s ease;
+}
+
+.source-node-highlight .node-decision .diamond-shape svg polygon {
+  stroke: #22c55e !important;
+  filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.6)) !important;
+  transition: all 0.3s ease;
+}
+
+.source-node-highlight .node-data .data-shape svg rect,
+.source-node-highlight .node-data .data-shape svg line {
+  stroke: #22c55e !important;
+  filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.6)) !important;
+  transition: all 0.3s ease;
+}
+
+.source-node-highlight .group-node {
+  border-color: #22c55e !important;
+  box-shadow: 0 0 16px rgba(34, 197, 94, 0.7) !important;
+  transition: all 0.3s ease;
+}
+
+.source-node-highlight::after {
+  content: none;
+}
+
+.source-edge-highlight .react-flow__edge-path {
+  stroke: #22c55e !important;
+  stroke-width: 2 !important;
+  filter: drop-shadow(0 0 3px rgba(34, 197, 94, 0.5)) !important;
+  opacity: 1;
+}
+
+.source-edge-highlight {
+  z-index: 999;
 }

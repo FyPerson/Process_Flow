@@ -2,11 +2,10 @@ import { useCallback, useState, useEffect, useRef, memo, useMemo } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
-  // ... imports
-  Controls,
+  MiniMap,
+  Panel,
   Background,
   useNodesState,
-  // ...
   useEdgesState,
   useReactFlow,
   Node,
@@ -99,6 +98,20 @@ interface FlowCanvasProps {
 
 import { OffscreenIndicators } from './OffscreenIndicators';
 import { SystemStatusLegend } from './SystemStatusLegend';
+import { CanvasControlBar } from './CanvasControlBar';
+import { CanvasQuickSearch } from './CanvasQuickSearch';
+import { shouldInterceptQuickSearchShortcut } from './quickSearchUtils';
+
+function getMiniMapNodeColor(node: Node): string {
+  if (node.type === 'lane') return 'rgba(15, 127, 141, 0.16)';
+  if (node.type === 'group') return 'rgba(100, 116, 139, 0.18)';
+  if (node.type === 'text') return '#94a3b8';
+  const subType = (node.data as FlowNodeData | undefined)?.type;
+  if (subType === 'decision') return '#f59e0b';
+  if (subType === 'data') return '#0f7f8d';
+  if (subType === 'terminator') return '#15803d';
+  return '#3b82f6';
+}
 
 // 内部组件：使用 useReactFlow hook (使用 memo 优化性能)
 const FlowCanvasContent = memo(function FlowCanvasContent({
@@ -926,8 +939,93 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   const showAlignmentToolbar = canAlignNodes(nodes, user, !readOnly);
 
   const canLayout = canLayoutNodes(nodes, user, !readOnly);
-  // 侧边栏折叠状态
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  // P2：悬浮左侧 Dock（默认 50px 图标条，点击首项切 164px 展开态；只读态整条不渲染）
+  const [isDockExpanded, setIsDockExpanded] = useState(false);
+  const [showMiniMap, setShowMiniMap] = useState(true);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const canvasAreaRef = useRef<HTMLDivElement | null>(null);
+
+  // S0 R6：添加泳道客户区坐标计算（去掉 closest('.flow-sidebar')! 硬依赖）
+  const handleAddLaneClick = useCallback(() => {
+    const dockRect = dockRef.current?.getBoundingClientRect();
+    if (dockRect && (dockRect.width > 0 || dockRect.height > 0)) {
+      onAddLane({ x: dockRect.right + 24, y: dockRect.top + 12 });
+      return;
+    }
+    const areaRect = canvasAreaRef.current?.getBoundingClientRect();
+    if (areaRect && (areaRect.width > 0 || areaRect.height > 0)) {
+      onAddLane({ x: areaRect.left + 84, y: areaRect.top + 24 });
+    }
+  }, [onAddLane]);
+
+  // S0 R2：Ctrl+F / Cmd+F 打开画布节点快速搜索（仅读操作，只读与编辑态均可用）
+  useEffect(() => {
+    const onQuickSearchKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      const isQuickSearchInput =
+        target instanceof Element && target.matches('[data-quick-search="true"]');
+      const isInOtherEditableTarget =
+        !isQuickSearchInput &&
+        target instanceof Element &&
+        Boolean(
+          target.closest('input, textarea, select, .nokey, [role="textbox"]') ||
+            (target instanceof HTMLElement && target.isContentEditable),
+        );
+      const hasOpenModal = Boolean(document.querySelector('[aria-modal="true"]'));
+
+      if (
+        !shouldInterceptQuickSearchShortcut({
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+          key: e.key,
+          defaultPrevented: e.defaultPrevented,
+          isComposing: e.isComposing,
+          hasOpenModal,
+          isInOtherEditableTarget,
+        })
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      if (isQuickSearchInput && target instanceof HTMLInputElement) {
+        target.focus();
+        target.select();
+        return;
+      }
+      setQuickSearchOpen(true);
+      const existing = document.querySelector<HTMLInputElement>('[data-quick-search="true"]');
+      if (existing) {
+        existing.focus();
+        existing.select();
+      }
+    };
+    window.addEventListener('keydown', onQuickSearchKeyDown);
+    return () => window.removeEventListener('keydown', onQuickSearchKeyDown);
+  }, []);
+
+  // 搜索定位后仅更新 React Flow 选中态（绝不改 data / 绝不触发 dirty）
+  const handleQuickSearchSelect = useCallback(
+    (nodeId: string) => {
+      const targetNode = nodes.find((n) => n.id === nodeId);
+      if (!targetNode) return;
+      setNodes((prev) =>
+        prev.map((n) => (n.selected !== (n.id === nodeId) ? { ...n, selected: n.id === nodeId } : n)),
+      );
+      if (showPanel) {
+        setSelectedElement({
+          type: 'node',
+          data: targetNode.data as FlowNodeData,
+          node: targetNode,
+        });
+      }
+    },
+    [nodes, setNodes, showPanel],
+  );
+
+  const panelVisible = showPanel && !!selectedElement;
 
   // P3E-3 一审 high 1：徽章点击下沉到 FlowCanvas 内部实现
   // 显式选中目标节点（setNodes selected） + 打开详情面板（setSelectedElement + setShowPanel）
@@ -978,185 +1076,244 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
 
   return (
     <AnnotationBadgeContext.Provider value={annotationBadgeContextValue}>
-    <div className={`flow-canvas-container ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-      {/* Sidebar Area */}
-      <div className={`flow-sidebar ${isSidebarCollapsed ? 'collapsed' : ''}`}>
-        <div className="sidebar-header">
-          {!isSidebarCollapsed && <span className="sidebar-title">功能面板</span>}
-          <button
-            className="sidebar-toggle-btn"
-            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            title={isSidebarCollapsed ? "展开菜单" : "收起菜单"}
+    <div className="flow-canvas-container">
+      {/* Main Canvas Area */}
+      <div className="canvas-area" ref={canvasAreaRef}>
+        {/* P2：悬浮左侧工具 Dock —— 只读态整条不渲染；默认 50px 图标条，点击首项展开 164px */}
+        {!readOnly && (
+          <aside
+            ref={dockRef}
+            className={`flow-dock ${isDockExpanded ? 'expanded' : 'collapsed'}`}
+            aria-label="画布工具栏"
           >
-            {isSidebarCollapsed ? '▶' : '◀'}
-          </button>
-        </div>
+            <div className="dock-header">
+              <button
+                type="button"
+                className="dock-toggle-btn"
+                onClick={() => setIsDockExpanded((v) => !v)}
+                title={isDockExpanded ? '收起工具栏' : '展开工具栏'}
+                aria-label={isDockExpanded ? '收起工具栏' : '展开工具栏'}
+                aria-expanded={isDockExpanded}
+              >
+                <span className="dock-btn-icon" aria-hidden="true">
+                  {isDockExpanded ? '◀' : '▶'}
+                </span>
+                {isDockExpanded && <span className="dock-header-title">工具栏</span>}
+              </button>
+            </div>
 
-        <div className="flow-controls">
-          {/*
-            阶段 2 P2H 整改：删除"保存到本地版本库 / 导出 / 导入"三个旧按钮。
-            - 服务端保存由顶栏 SaveStatus 接管（自动保存 + 手动保存按钮）
-            - 阶段 2 P2I：
-              · 导出按钮回归到顶栏 SaveStatus（不在这里），原因是导出仅需 canRead，
-                游客只读模式（左侧工具栏整段隐藏）下也应能导出
-              · 导入按钮放在这里 —— 必须登录用户才能创建新画布，readOnly 时整段隐藏正符合预期
-          */}
-          {/* 只读模式下整段"文件/操作/节点/分组"工具组隐藏 */}
-          {!readOnly && (
-            <>
-              {onImport && (
-                <div className="control-section">
-                  <div className="section-title">{!isSidebarCollapsed && '文件'}</div>
-                  <button
-                    className="control-btn btn-import"
-                    onClick={onImport}
-                    title="从 JSON 文件导入为新画布（创建一份私有副本）"
-                  >
-                    <span className="btn-icon">📥</span>
-                    {!isSidebarCollapsed && <span className="btn-text">导入</span>}
-                  </button>
-                </div>
-              )}
-
-              {onImport && <div className="divider"></div>}
-            </>
-          )}
-          {!readOnly && (
-            <>
-              <div className="control-section">
-                <div className="section-title">{!isSidebarCollapsed && '操作'}</div>
-                <button className="control-btn" onClick={undo} title="撤销 (Ctrl+Z)">
-                  <span className="btn-icon">↶</span>
-                  {!isSidebarCollapsed && <span className="btn-text">撤销</span>}
-                </button>
-                <button className="control-btn" onClick={redo} title="重做 (Ctrl+Y)">
-                  <span className="btn-icon">↷</span>
-                  {!isSidebarCollapsed && <span className="btn-text">重做</span>}
-                </button>
-                <button className="control-btn" aria-label="自动布局" disabled={!canLayout}
-                  onClick={() => onLayout()}
-                  title={canLayout ? '自动布局不考虑泳道，可能改变节点归属' : '需要可编辑的顶层节点和完整编辑权限'}>
-                  <span className="btn-icon" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <rect x="8" y="2" width="8" height="5" rx="1" />
-                      <path d="M12 7v5M5 17v-5h14v5" />
-                      <rect x="2" y="17" width="6" height="5" rx="1" /><rect x="16" y="17" width="6" height="5" rx="1" />
-                    </svg>
-                  </span>
-                  {!isSidebarCollapsed && <span className="btn-text">自动布局</span>}
-                </button>
-                <button className="control-btn" onClick={handleDelete} title="删除选中元素 (Delete / Backspace)，无删除权限的节点会被跳过">
-                  <span className="btn-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <path d="M3 6H5H21" strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M8 6V4C8 2.89543 8.89543 2 10 2H14C15.1046 2 16 2.89543 16 4V6M19 6V20C19 21.1046 18.1046 22 17 22H7C5.89543 22 5 21.1046 5 20V6H19Z" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  {!isSidebarCollapsed && <span className="btn-text">删除</span>}
-                </button>
-              </div>
-
-              <div className="divider"></div>
-
-              <div className="control-section">
-                <div className="section-title">{!isSidebarCollapsed && '节点'}</div>
+            <div className="dock-body">
+              <div className="dock-section">
+                {isDockExpanded && <div className="dock-section-title">添加</div>}
                 <button
-                  className="control-btn btn-node"
+                  type="button"
+                  className="dock-btn dock-btn-node"
                   onClick={() => onAddNode('process')}
                   title="添加流程节点"
+                  aria-label="流程节点"
                 >
-                  <span className="btn-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <span className="dock-btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                       <rect x="3" y="6" width="18" height="12" rx="2" />
                     </svg>
                   </span>
-                  {!isSidebarCollapsed && <span className="btn-text">流程节点</span>}
+                  {isDockExpanded && <span className="dock-btn-text">流程节点</span>}
                 </button>
                 <button
-                  className="control-btn btn-node"
+                  type="button"
+                  className="dock-btn dock-btn-node"
                   onClick={() => onAddNode('decision')}
                   title="添加判断节点"
+                  aria-label="判断节点"
                 >
-                  <span className="btn-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <span className="dock-btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                       <path d="M12 3L21 12L12 21L3 12L12 3Z" />
                     </svg>
                   </span>
-                  {!isSidebarCollapsed && <span className="btn-text">判断节点</span>}
+                  {isDockExpanded && <span className="dock-btn-text">判断节点</span>}
                 </button>
-                <button className="control-btn btn-node" onClick={() => onAddNode('data')} title="添加数据节点">
-                  <span className="btn-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <button
+                  type="button"
+                  className="dock-btn dock-btn-node"
+                  onClick={() => onAddNode('data')}
+                  title="添加审批节点"
+                  aria-label="审批节点"
+                >
+                  <span className="dock-btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                       <path d="M5 19H19L21 5H7L5 19Z" />
                     </svg>
                   </span>
-                  {!isSidebarCollapsed && <span className="btn-text">审批节点</span>}
+                  {isDockExpanded && <span className="dock-btn-text">审批节点</span>}
                 </button>
                 <button
-                  className="control-btn btn-node"
+                  type="button"
+                  className="dock-btn dock-btn-node"
                   onClick={() => onAddNode('terminator')}
                   title="添加起止节点"
+                  aria-label="起止节点"
                 >
-                  <span className="btn-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <span className="dock-btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                       <rect x="3" y="6" width="18" height="12" rx="6" />
                     </svg>
                   </span>
-                  {!isSidebarCollapsed && <span className="btn-text">起止节点</span>}
+                  {isDockExpanded && <span className="dock-btn-text">起止节点</span>}
                 </button>
                 <button
-                  className="control-btn btn-node"
+                  type="button"
+                  className="dock-btn dock-btn-node"
                   onClick={() => onAddNode('text')}
                   title="添加文本框（说明文字 / 标题）"
+                  aria-label="文本框"
                 >
-                  <span className="btn-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <span className="dock-btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                       <path d="M4 7V5h16v2" />
                       <path d="M9 5v14" />
                       <path d="M15 5v14" />
                       <path d="M7 19h10" />
                     </svg>
                   </span>
-                  {!isSidebarCollapsed && <span className="btn-text">文本框</span>}
+                  {isDockExpanded && <span className="dock-btn-text">文本框</span>}
                 </button>
-                <button className="control-btn btn-node" title="添加泳道" aria-label="添加泳道"
-                  onClick={event => {
-                    const sidebar = event.currentTarget.closest('.flow-sidebar')!.getBoundingClientRect();
-                    onAddLane({ x: sidebar.right + 24, y: sidebar.top + 24 });
-                  }}>
-                  <span className="btn-icon" aria-hidden="true">
+                <button
+                  type="button"
+                  className="dock-btn dock-btn-lane"
+                  title="添加泳道"
+                  aria-label="添加泳道"
+                  onClick={handleAddLaneClick}
+                >
+                  <span className="dock-btn-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 8h20M9 8v13M15 8v13" />
+                      <rect x="2" y="3" width="20" height="18" rx="2" />
+                      <path d="M2 8h20M9 8v13M15 8v13" />
                     </svg>
                   </span>
-                  {!isSidebarCollapsed && <span className="btn-text">添加泳道</span>}
+                  {isDockExpanded && <span className="dock-btn-text">添加泳道</span>}
                 </button>
               </div>
 
-              <div className="divider"></div>
+              <div className="dock-divider" />
 
-              <div className="control-section">
-                <div className="section-title">{!isSidebarCollapsed && '分组'}</div>
+              <div className="dock-section">
+                {isDockExpanded && <div className="dock-section-title">编排</div>}
                 <button
-                  className="control-btn btn-group"
+                  type="button"
+                  className="dock-btn dock-btn-group"
                   onClick={onCreateGroup}
                   title="将选中节点创建为分组 (Ctrl+G)"
+                  aria-label="创建分组"
                 >
-                  <span className="btn-icon">📁</span>
-                  {!isSidebarCollapsed && <span className="btn-text">创建分组</span>}
+                  <span className="dock-btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="3" y="4" width="18" height="16" rx="2" strokeDasharray="3 2" />
+                      <rect x="7" y="9" width="10" height="6" rx="1" />
+                    </svg>
+                  </span>
+                  {isDockExpanded && <span className="dock-btn-text">创建分组</span>}
+                </button>
+                <button
+                  type="button"
+                  className="dock-btn"
+                  aria-label="自动布局"
+                  disabled={!canLayout}
+                  onClick={() => onLayout()}
+                  title={
+                    canLayout
+                      ? '自动布局不考虑泳道，可能改变节点归属'
+                      : '需要可编辑的顶层节点和完整编辑权限'
+                  }
+                >
+                  <span className="dock-btn-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="8" y="2" width="8" height="5" rx="1" />
+                      <path d="M12 7v5M5 17v-5h14v5" />
+                      <rect x="2" y="17" width="6" height="5" rx="1" />
+                      <rect x="16" y="17" width="6" height="5" rx="1" />
+                    </svg>
+                  </span>
+                  {isDockExpanded && <span className="dock-btn-text">自动布局</span>}
+                </button>
+                <button
+                  type="button"
+                  className="dock-btn"
+                  onClick={undo}
+                  title="撤销 (Ctrl+Z)"
+                  aria-label="撤销"
+                >
+                  <span className="dock-btn-icon" aria-hidden="true">↶</span>
+                  {isDockExpanded && <span className="dock-btn-text">撤销</span>}
+                </button>
+                <button
+                  type="button"
+                  className="dock-btn"
+                  onClick={redo}
+                  title="重做 (Ctrl+Y)"
+                  aria-label="重做"
+                >
+                  <span className="dock-btn-icon" aria-hidden="true">↷</span>
+                  {isDockExpanded && <span className="dock-btn-text">重做</span>}
+                </button>
+                <button
+                  type="button"
+                  className="dock-btn dock-btn-danger"
+                  onClick={handleDelete}
+                  title="删除选中元素 (Delete / Backspace)，无删除权限的节点会被跳过"
+                  aria-label="删除"
+                >
+                  <span className="dock-btn-icon" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                      <path d="M3 6H5H21" strokeLinecap="round" strokeLinejoin="round" />
+                      <path d="M8 6V4C8 2.89543 8.89543 2 10 2H14C15.1046 2 16 2.89543 16 4V6M19 6V20C19 21.1046 18.1046 22 17 22H7C5.89543 22 5 21.1046 5 20V6H19Z" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  {isDockExpanded && <span className="dock-btn-text">删除</span>}
                 </button>
               </div>
-            </>
-          )}
-        </div>
-      </div>
 
-      {/* Main Canvas Area */}
-      <div className="canvas-area">
+              {onImport && (
+                <>
+                  <div className="dock-divider" />
+                  <div className="dock-section">
+                    {isDockExpanded && <div className="dock-section-title">文件</div>}
+                    <button
+                      type="button"
+                      className="dock-btn dock-btn-import"
+                      onClick={onImport}
+                      title="从 JSON 文件导入为新画布（创建一份私有副本）"
+                      aria-label="导入 JSON"
+                    >
+                      <span className="dock-btn-icon" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+                          <path d="M12 3v12m0 0l-4-4m4 4l4-4" strokeLinecap="round" strokeLinejoin="round" />
+                          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" strokeLinecap="round" />
+                        </svg>
+                      </span>
+                      {isDockExpanded && <span className="dock-btn-text">导入 JSON</span>}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
+        )}
+
         <AlignmentToolbar
           visible={!readOnly && showAlignmentToolbar}
           onAlign={alignNodes}
         />
+
+        {/* P2：Ctrl+F 节点快速搜索浮窗（位于 viewport 外，不进 PNG） */}
+        <CanvasQuickSearch
+          open={quickSearchOpen}
+          onClose={() => setQuickSearchOpen(false)}
+          nodes={safeNodes}
+          panelVisible={panelVisible}
+          onSelectNode={handleQuickSearchSelect}
+        />
+
         <ReactFlow
           nodes={safeNodes}
           edges={edges}
@@ -1179,7 +1336,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           edgeTypes={edgeTypes}
           fitView
           fitViewOptions={{ padding: 0.3, maxZoom: 1.2 }}
-          minZoom={0.5}
+          minZoom={0.2}
           maxZoom={2}
           defaultEdgeOptions={{
             type: 'draggable', // 默认使用可拖拽 Edge
@@ -1209,14 +1366,34 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
         >
           <Background
             variant={BackgroundVariant.Dots}
-            gap={24}
-            size={1.5}
-            color="#475569"
-            style={{ opacity: 0.4 }}
+            gap={20}
+            size={1.2}
+            color="#cbd5e1"
+            style={{ opacity: 0.9 }}
           />
 
-          <Controls />
-          <SystemStatusLegend nodes={nodes} panelVisible={showPanel && !!selectedElement} />
+          <CanvasControlBar
+            onOpenSearch={() => setQuickSearchOpen(true)}
+            showMiniMap={showMiniMap}
+            onToggleMiniMap={() => setShowMiniMap((v) => !v)}
+          />
+
+          {/* S0 R4：右下角唯一外层堆叠 Panel，负责图例与 MiniMap 垂直避让及单次详情面板宽偏移 */}
+          <Panel
+            position="bottom-right"
+            className={`canvas-bottom-right-stack${panelVisible ? ' with-detail-panel' : ''}`}
+          >
+            <SystemStatusLegend nodes={nodes} panelVisible={panelVisible} embedded />
+            {showMiniMap && (
+              <MiniMap
+                className="canvas-minimap"
+                pannable
+                zoomable
+                nodeColor={getMiniMapNodeColor}
+                maskColor="rgba(244, 247, 251, 0.72)"
+              />
+            )}
+          </Panel>
         </ReactFlow>
 
         {/* 指示器层 - 移到 ReactFlow 外部以避免随画布缩放平移 */}

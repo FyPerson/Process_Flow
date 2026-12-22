@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   laneExportFrame,
+  resolveLanePngOptions,
   safeFilename,
   formatExportTimestamp,
   buildExportFilename,
@@ -88,4 +89,85 @@ test('超大画布等比缩放，异常范围明确报错', () => {
   assert.ok(frame.width * frame.height * 2.25 <= 24100000);
   assert.ok(Math.abs(frame.height / frame.width - 2) < 0.01);
   assert.throws(() => laneExportFrame({ left: NaN, top: 0, right: 20, bottom: 20 }, 1.5));
+});
+
+test('R1: 长泳道在 zoom=0.2 完全缩进视口时仍走 1:1 laneExportFrame，不退化模糊截屏', () => {
+  const screen = { left: 0, top: 0, right: 1280, bottom: 720 };
+  const origin = { left: 100, top: 40 };
+  // 画布坐标 0..2400 x 0..3200，在 zoom=0.2 下屏幕仅占 480x640，完全位于 1280x720 视口内
+  const content = {
+    left: origin.left + 0 * 0.2,
+    top: origin.top + 0 * 0.2,
+    right: origin.left + 2400 * 0.2,
+    bottom: origin.top + 3200 * 0.2,
+  };
+  const opts = resolveLanePngOptions({
+    hasLane: true,
+    zoom: 0.2,
+    origin,
+    screen,
+    content,
+    ratio: 1.5,
+  });
+  assert.equal(opts.width, 2448);
+  assert.equal(opts.height, 3248);
+  assert.equal(opts.style?.transform, 'translate(24px, 24px) scale(1)');
+});
+
+test('R1: 长泳道在 zoom=0.5 超出视口时走 laneExportFrame', () => {
+  const screen = { left: 0, top: 0, right: 1280, bottom: 720 };
+  const origin = { left: 40, top: 20 };
+  const content = {
+    left: 40,
+    top: 20,
+    right: 40 + 2000 * 0.5,
+    bottom: 20 + 2400 * 0.5, // 1220 > 720 超出视口
+  };
+  const opts = resolveLanePngOptions({
+    hasLane: true,
+    zoom: 0.5,
+    origin,
+    screen,
+    content,
+    ratio: 1.5,
+  });
+  assert.equal(opts.width, 2048);
+  assert.equal(opts.height, 2448);
+});
+
+test('R1: 短泳道在 zoom=1 且完全在视口内时走默认快速截图；zoom<1 仍还原 1:1', () => {
+  const screen = { left: 0, top: 0, right: 1280, bottom: 720 };
+  const origin = { left: 100, top: 100 };
+  const atOne = resolveLanePngOptions({
+    hasLane: true,
+    zoom: 1,
+    origin,
+    screen,
+    content: { left: 100, top: 100, right: 600, bottom: 400 },
+    ratio: 1.5,
+  });
+  assert.deepEqual(atOne, {});
+
+  const zoomedOut = resolveLanePngOptions({
+    hasLane: true,
+    zoom: 0.8,
+    origin,
+    screen,
+    content: { left: 100, top: 100, right: 500, bottom: 340 },
+    ratio: 1.5,
+  });
+  assert.equal(zoomedOut.width, 548);
+  assert.equal(zoomedOut.height, 348);
+});
+
+test('R1: 非泳道画布在 zoom=0.2 下不触发 laneExportFrame', () => {
+  const opts = resolveLanePngOptions({
+    hasLane: false,
+    zoom: 0.2,
+    origin: { left: 0, top: 0 },
+    screen: { left: 0, top: 0, right: 1280, bottom: 720 },
+    content: { left: 10, top: 10, right: 200, bottom: 200 },
+    ratio: 1.5,
+  });
+  assert.deepEqual(opts, {});
 });

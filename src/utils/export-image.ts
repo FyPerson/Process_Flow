@@ -105,8 +105,49 @@ export function laneExportFrame(bounds: Bounds, ratio: number) {
   };
 }
 
+export type LaneExportFrame = ReturnType<typeof laneExportFrame>;
+
+export function resolveLanePngOptions(params: {
+  hasLane: boolean;
+  zoom: number;
+  origin: { left: number; top: number };
+  screen: Bounds;
+  content: Bounds;
+  ratio: number;
+}): Partial<LaneExportFrame> {
+  const { hasLane, zoom, origin, screen, content, ratio } = params;
+  if (!hasLane) return {};
+  if (!Number.isFinite(zoom) || zoom <= 0) return {};
+  if (
+    !Number.isFinite(content.left) ||
+    !Number.isFinite(content.top) ||
+    !Number.isFinite(content.right) ||
+    !Number.isFinite(content.bottom)
+  ) {
+    return {};
+  }
+  const overflowsScreen =
+    content.left < screen.left ||
+    content.right > screen.right ||
+    content.top < screen.top ||
+    content.bottom > screen.bottom;
+  // S0 R1：minZoom 降至 0.2 后，长泳道 fitView 可能全部缩进视口但 zoom 远小于 1。
+  // 只要存在泳道且（zoom < 1 或任意边界超出视口），都走 1:1 画布坐标克隆导出，防止 0.2x 模糊截屏。
+  if (zoom >= 1 && !overflowsScreen) return {};
+  return laneExportFrame(
+    {
+      left: (content.left - origin.left) / zoom,
+      top: (content.top - origin.top) / zoom,
+      right: (content.right - origin.left) / zoom,
+      bottom: (content.bottom - origin.top) / zoom,
+    },
+    ratio,
+  );
+}
+
 function lanePngOptions(viewport: HTMLElement, ratio: number) {
-  if (!viewport.querySelector('.react-flow__node-lane')) return {};
+  const hasLane = Boolean(viewport.querySelector('.react-flow__node-lane'));
+  if (!hasLane) return {};
   const host = viewport.closest('.react-flow');
   if (!host) return {};
   const screen = host.getBoundingClientRect();
@@ -123,11 +164,14 @@ function lanePngOptions(viewport: HTMLElement, ratio: number) {
     right = Math.max(right, rect.right);
     bottom = Math.max(bottom, rect.bottom);
   }
-  if (left >= screen.left && right <= screen.right && top >= screen.top && bottom <= screen.bottom) return {};
-  return laneExportFrame({
-    left: (left - origin.left) / zoom, top: (top - origin.top) / zoom,
-    right: (right - origin.left) / zoom, bottom: (bottom - origin.top) / zoom,
-  }, ratio);
+  return resolveLanePngOptions({
+    hasLane,
+    zoom,
+    origin: { left: origin.left, top: origin.top },
+    screen: { left: screen.left, top: screen.top, right: screen.right, bottom: screen.bottom },
+    content: { left, top, right, bottom },
+    ratio,
+  });
 }
 
 export async function exportCanvasAsPng(
