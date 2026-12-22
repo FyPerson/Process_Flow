@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext.tsx';
 import { LoginPage } from './auth/LoginPage.tsx';
 import { Navigation } from './components/Navigation';
+import { HeaderSlotProvider } from './components/Navigation/HeaderSlotContext';
 import { ToastProvider } from './components/Toast';
 import { AdminPage } from './pages/Admin';
 import { BusinessFlowVisualization } from './pages/BusinessFlowVisualization';
@@ -29,7 +30,7 @@ function AppShell() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: '#94a3b8',
+          color: 'var(--text-muted, #667085)',
           fontSize: 14,
         }}
       >
@@ -43,8 +44,9 @@ function AppShell() {
   }
 
   // authenticated 或 guest：进入主应用（游客只读由各页面自行判断 useAuth().readOnly）
+  // S0 R8：HeaderSlotProvider 位于 AppShell 内（绝不进入 /draft），包裹 Navigation 与 <main>
   return (
-    <>
+    <HeaderSlotProvider>
       <Navigation />
       <main style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <Routes>
@@ -170,7 +172,7 @@ function AppShell() {
           />
         </Routes>
       </main>
-    </>
+    </HeaderSlotProvider>
   );
 }
 
@@ -194,7 +196,7 @@ function App() {
                     height: '100%',
                     display: 'flex',
                     flexDirection: 'column',
-                    background: '#0f172a',
+                    background: 'var(--bg-app, #f4f7fb)',
                   }}
                 >
                   <AppShell />

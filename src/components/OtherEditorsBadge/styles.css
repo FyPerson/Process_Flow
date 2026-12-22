@@ -2,31 +2,35 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  height: 28px;
   font-size: 12px;
-  color: #555;
-  background: #eef5ff;
-  border: 1px solid #cfe0ff;
-  border-radius: 12px;
-  padding: 2px 8px;
-  margin-right: 8px;
+  color: var(--accent, #0f7f8d);
+  background: var(--accent-soft, #e7f6f8);
+  border: 1px solid var(--accent-border, #9fd8df);
+  border-radius: 999px;
+  padding: 0 8px;
   white-space: nowrap;
   cursor: default;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .other-editors-icon {
-  font-size: 13px;
+  font-size: 12.5px;
   line-height: 1;
+  flex-shrink: 0;
 }
 
 .other-editor-chip {
   display: inline-block;
-  background: #ffffff;
-  border: 1px solid #d0d7de;
-  border-radius: 10px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: 999px;
   padding: 0 6px;
   font-size: 11px;
-  color: #1f2937;
-  max-width: 80px;
+  color: var(--text-primary, #182230);
+  max-width: 72px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -34,7 +38,8 @@
 .other-editor-overflow {
   display: inline-block;
   font-size: 11px;
-  color: #1f6fd0;
+  color: var(--accent, #0f7f8d);
   font-weight: 600;
   padding-left: 2px;
+  flex-shrink: 0;
 }

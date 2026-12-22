@@ -1243,7 +1243,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
         />
       </div>
 
-      {/* 底部标签栏 - 多画布切换 */}
+      {/* 底部标签栏 - 多画布切换（P1：全宽 38px 正常 flex 底栏 + 右侧统计） */}
       {sheets && sheets.length > 0 && onSheetChange && onAddSheet && onDeleteSheet && onRenameSheet && (
         <CanvasTabBar
           sheets={sheets}
@@ -1254,6 +1254,11 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           onRenameSheet={onRenameSheet}
           onDuplicateSheet={onDuplicateSheet}
           readOnly={readOnly}
+          stats={{
+            sheets: sheets.length,
+            nodes: nodes.length,
+            edges: edges.length,
+          }}
         />
       )}
     </div>

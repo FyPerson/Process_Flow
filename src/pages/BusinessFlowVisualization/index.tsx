@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { CanvasSwitcher } from '../../components/CanvasSwitcher';
+import { useHeaderSlots } from '../../components/Navigation/HeaderSlotContext';
 import { FlowCanvas } from '../../components/FlowCanvas';
 import { OtherEditorsBadge } from '../../components/OtherEditorsBadge';
 import { SaveStatus } from '../../components/SaveStatus';
@@ -63,6 +65,7 @@ function formatImportError(err: ApiError): string {
 
 export function BusinessFlowVisualization() {
   const [loading, setLoading] = useState(true);
+  const { centerEl, rightEl } = useHeaderSlots();
 
   // URL ?canvasId=12 → 挂接服务端画布；缺省时回退本地 localStorage（阶段 1 老数据）
   const [searchParams, setSearchParams] = useSearchParams();
@@ -901,11 +904,18 @@ export function BusinessFlowVisualization() {
   if (canvasIdFromUrl != null && (serverError || !project)) {
     return (
       <div className="flow-visualization-loading">
-        <div className="loading-spinner" style={{ maxWidth: 480, textAlign: 'center' }}>
-          <div style={{ fontSize: 16, color: '#fecaca', marginBottom: 12 }}>
-            画布加载失败
-          </div>
-          <div style={{ fontSize: 13, color: '#94a3b8', marginBottom: 16 }}>
+        {centerEl &&
+          createPortal(
+            <CanvasSwitcher
+              currentCanvasId={canvasIdFromUrl}
+              dirty={dirty}
+              saving={saving}
+            />,
+            centerEl,
+          )}
+        <div className="bfv-error-card">
+          <div className="bfv-error-title">画布加载失败</div>
+          <div className="bfv-error-desc">
             {serverError?.error === 'not_found'
               ? `画布 #${canvasIdFromUrl} 不存在或已删除`
               : serverError?.error === 'forbidden'
@@ -914,6 +924,7 @@ export function BusinessFlowVisualization() {
           </div>
           <button
             type="button"
+            className="bfv-error-btn"
             onClick={() => {
               setSearchParams(
                 (prev) => {
@@ -923,14 +934,6 @@ export function BusinessFlowVisualization() {
                 },
                 { replace: true }
               );
-            }}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 4,
-              background: '#2563eb',
-              color: '#fff',
-              border: 'none',
-              cursor: 'pointer',
             }}
           >
             返回首页
@@ -942,6 +945,71 @@ export function BusinessFlowVisualization() {
 
   return (
     <div className="business-flow-visualization">
+      {/* P1 + S0 R8：中段与右段画布控件通过 createPortal 投射至单层 52px Navigation 槽位，
+          与 BFV 同次 render 同步更新 saveDisabled / dirty / conflict，零滞后 */}
+      {centerEl &&
+        createPortal(
+          <CanvasSwitcher
+            currentCanvasId={canvasIdFromUrl}
+            dirty={dirty}
+            saving={saving}
+          />,
+          centerEl,
+        )}
+      {rightEl &&
+        createPortal(
+          <>
+            <OtherEditorsBadge editors={otherEditors} />
+            <SaveStatus
+              canvasId={canvasId}
+              hasProject={!!project}
+              dirty={dirty}
+              saving={saving}
+              autoSaveDisabled={autoSaveDisabled}
+              conflict={conflict}
+              serverError={serverError}
+              lastSavedAt={lastSavedAt}
+              readOnly={readOnly}
+              draftStatus={draftStatus}
+              draftSavedAt={draftSavedAt}
+              onSave={handleSave}
+              onSaveAsNew={handleSaveAsNew}
+              onDiscardAndReload={handleDiscardAndReload}
+              onExportServer={handleExportServer}
+              onExportLocal={handleExportLocal}
+              onExportImage={handleExportImage}
+              exportingImage={exportingImage}
+              // 主动复制入口（codex 取舍审 L2 候选 A'）：仅普通用户 + 公共画布 + 已挂接服务端时显示
+              // 末尾审 L1：archived public 画布也允许复制——归档画布是只读历史，
+              // 复制为私人副本作为参考资料是合理逃生口（不补 !archived 条件）
+              canSaveAsPrivateCopy={
+                user !== null &&
+                user.role !== 'admin' &&
+                canvasMetaState.kind === 'server' &&
+                canvasMetaState.meta.visibility === 'public' &&
+                canvasId !== null
+              }
+              onSaveAsPrivateCopy={handleSaveAsCopy}
+              // codex 取舍审 H1 + 末尾审 M2：未 ack 公共画布期间手动 save 按钮也要 disable，
+              // 防 autosave 已锁但用户手动点 save 仍写公共画布
+              // 末尾审 M2：直接用 isPublicAndUnacked（hook 派生的同步值），不用 useMultiCanvas 返回的
+              // autosaveLocked 回显——后者经 BFV state 反向回灌有一帧滞后，可能被极快手动点击命中
+              saveDisabled={isPublicAndUnacked}
+            />
+            {/* Day 4 D-14 + X2 + H3：用户取消冲突弹窗后，顶栏显示重开入口 */}
+            {conflict !== null && !conflictDialogOpen && (
+              <button
+                type="button"
+                className="bfv-pending-conflict-btn"
+                onClick={() => setConflictDialogOpen(true)}
+                title="打开冲突处理弹窗"
+              >
+                ⚠️ 冲突待处理
+              </button>
+            )}
+          </>,
+          rightEl,
+        )}
       {recoveryInfo && (
         <DraftRecoveryDialog
           info={recoveryInfo}
@@ -978,83 +1046,6 @@ export function BusinessFlowVisualization() {
           />
         )
       )}
-      <div className="flow-header">
-        <div className="header-left">
-          <h1 className="flow-title">{project?.name || '业务流程图'}</h1>
-          <p className="flow-subtitle">
-            {activeSheet?.name || '画布'} - 从线索管理到项目执行的完整流程
-          </p>
-        </div>
-        <div className="flow-header-center">
-          <CanvasSwitcher
-            currentCanvasId={canvasIdFromUrl}
-            dirty={dirty}
-            saving={saving}
-          />
-        </div>
-        <div className="flow-info">
-          <span className="info-item">
-            <span className="info-icon">📑</span>
-            画布: {project?.sheets.length || 0}
-          </span>
-          <span className="info-item">
-            <span className="info-icon">📊</span>
-            节点: {processedNodes.length}
-          </span>
-          <span className="info-item">
-            <span className="info-icon">🔗</span>
-            连接: {processedEdges.length}
-          </span>
-          <OtherEditorsBadge editors={otherEditors} />
-          <SaveStatus
-            canvasId={canvasId}
-            hasProject={!!project}
-            dirty={dirty}
-            saving={saving}
-            autoSaveDisabled={autoSaveDisabled}
-            conflict={conflict}
-            serverError={serverError}
-            lastSavedAt={lastSavedAt}
-            readOnly={readOnly}
-            draftStatus={draftStatus}
-            draftSavedAt={draftSavedAt}
-            onSave={handleSave}
-            onSaveAsNew={handleSaveAsNew}
-            onDiscardAndReload={handleDiscardAndReload}
-            onExportServer={handleExportServer}
-            onExportLocal={handleExportLocal}
-            onExportImage={handleExportImage}
-            exportingImage={exportingImage}
-            // 主动复制入口（codex 取舍审 L2 候选 A'）：仅普通用户 + 公共画布 + 已挂接服务端时显示
-            // 末尾审 L1：archived public 画布也允许复制——归档画布是只读历史，
-            // 复制为私人副本作为参考资料是合理逃生口（不补 !archived 条件）
-            canSaveAsPrivateCopy={
-              user !== null &&
-              user.role !== 'admin' &&
-              canvasMetaState.kind === 'server' &&
-              canvasMetaState.meta.visibility === 'public' &&
-              canvasId !== null
-            }
-            onSaveAsPrivateCopy={handleSaveAsCopy}
-            // codex 取舍审 H1 + 末尾审 M2：未 ack 公共画布期间手动 save 按钮也要 disable，
-            // 防 autosave 已锁但用户手动点 save 仍写公共画布
-            // 末尾审 M2：直接用 isPublicAndUnacked（hook 派生的同步值），不用 useMultiCanvas 返回的
-            // autosaveLocked 回显——后者经 BFV state 反向回灌有一帧滞后，可能被极快手动点击命中
-            saveDisabled={isPublicAndUnacked}
-          />
-          {/* Day 4 D-14 + X2 + H3：用户取消冲突弹窗后，顶栏显示重开入口 */}
-          {conflict !== null && !conflictDialogOpen && (
-            <button
-              type="button"
-              className="bfv-pending-conflict-btn"
-              onClick={() => setConflictDialogOpen(true)}
-              title="打开冲突处理弹窗"
-            >
-              ⚠️ 冲突待处理（点击查看）
-            </button>
-          )}
-        </div>
-      </div>
       <div className="flow-content">
         {/* 空状态引导卡片（P3F-3 偿还债务 #17）—— 仅登录用户在本地草稿且无节点时显示 */}
         {canvasMetaState.kind === 'local' &&
@@ -1069,7 +1060,7 @@ export function BusinessFlowVisualization() {
                 <ul>
                   <li>从顶栏 <strong>📁 切换画布</strong> 选择一个已有画布，或</li>
                   <li>
-                    在右上角 <strong>另存为新画布</strong> 把当前草稿保存到服务器
+                    在右上角点击 <strong>另存到服务器</strong> 把当前草稿保存到服务端
                   </li>
                 </ul>
               </div>

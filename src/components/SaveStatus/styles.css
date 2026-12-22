@@ -1,191 +1,220 @@
-/* SaveStatus —— 顶栏保存状态徽标
-   配色与项目深色风格一致；不引入新字体/库 */
+/* SaveStatus —— 单层 52px 顶栏右侧保存状态 + 操作组（P1 亮洁令牌化 + R7 收缩优先级） */
 
 .save-status {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  background: rgba(15, 23, 42, 0.6);
-  color: #cbd5e1;
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm, 8px);
+  font-size: 12.5px;
+  background: var(--bg-surface-soft, #f8fafc);
+  color: var(--text-secondary, #475467);
+  border: 1px solid var(--border, #dde5ee);
   user-select: none;
   white-space: nowrap;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .save-status__dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  flex: none;
+  flex-shrink: 0;
 }
 
 .save-status__dot--saved {
-  background: #10b981;
-  box-shadow: 0 0 6px rgba(16, 185, 129, 0.5);
+  background: var(--success, #15803d);
+  box-shadow: 0 0 0 2px rgba(21, 128, 61, 0.14);
 }
 
 .save-status__dot--dirty {
-  background: #f59e0b;
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
+  background: var(--warning, #b45309);
+  box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.14);
   animation: save-status-pulse 1.6s ease-in-out infinite;
 }
 
 .save-status__dot--saving {
-  background: #3b82f6;
+  background: var(--accent, #0f7f8d);
   animation: save-status-spin 1s linear infinite;
 }
 
 @keyframes save-status-pulse {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+  50% { opacity: 0.45; }
 }
 
 @keyframes save-status-spin {
-  0% { transform: scale(0.6); opacity: 0.6; }
+  0% { transform: scale(0.65); opacity: 0.6; }
   50% { transform: scale(1); opacity: 1; }
-  100% { transform: scale(0.6); opacity: 0.6; }
+  100% { transform: scale(0.65); opacity: 0.6; }
 }
 
 .save-status__icon {
-  font-size: 14px;
-  flex: none;
+  font-size: 13px;
+  flex-shrink: 0;
 }
 
 .save-status__text {
-  font-size: 13px;
-  line-height: 1;
+  font-size: 12.5px;
+  line-height: 1.2;
+  min-width: 0;
+  max-width: 185px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .save-status__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
   font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 4px;
-  border: 1px solid transparent;
+  font-weight: 500;
+  font-family: inherit;
+  padding: 0 9px;
+  border-radius: var(--radius-xs, 5px);
+  border: 1px solid var(--border, #dde5ee);
   cursor: pointer;
-  background: rgba(148, 163, 184, 0.15);
-  color: #e2e8f0;
-  transition: background 0.15s ease;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #182230);
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.save-status__btn:hover {
-  background: rgba(148, 163, 184, 0.3);
+.save-status__btn:hover:not(:disabled),
+.save-status__btn--active {
+  background: var(--bg-surface-hover, #f1f5f9);
+  border-color: var(--border-strong, #c8d3e0);
+}
+
+.save-status__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .save-status__btn--primary {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--accent, #0f7f8d);
+  border-color: var(--accent, #0f7f8d);
   color: #ffffff;
 }
 
-.save-status__btn--primary:hover {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+.save-status__btn--primary:hover:not(:disabled) {
+  background: var(--accent-hover, #0c6a76);
+  border-color: var(--accent-hover, #0c6a76);
 }
 
 .save-status__btn--danger {
-  background: rgba(220, 38, 38, 0.2);
-  border-color: rgba(220, 38, 38, 0.5);
-  color: #fecaca;
+  background: var(--danger-bg, #fef2f2);
+  border-color: var(--danger-border, #fecaca);
+  color: var(--danger, #dc2626);
 }
 
-.save-status__btn--danger:hover {
-  background: rgba(220, 38, 38, 0.4);
+.save-status__btn--danger:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #fca5a5;
 }
 
 .save-status--saved {
-  border-color: rgba(16, 185, 129, 0.3);
-  background: rgba(16, 185, 129, 0.08);
+  border-color: var(--success-border, #bbf7d0);
+  background: var(--success-bg, #ecfdf3);
+  color: var(--success, #15803d);
 }
 
 .save-status--unsaved {
-  border-color: rgba(245, 158, 11, 0.4);
-  background: rgba(245, 158, 11, 0.08);
+  border-color: var(--warning-border, #fde68a);
+  background: var(--warning-bg, #fffbeb);
+  color: var(--warning, #b45309);
 }
 
 .save-status--saving {
-  border-color: rgba(59, 130, 246, 0.4);
-  background: rgba(59, 130, 246, 0.1);
+  border-color: var(--accent-border, #9fd8df);
+  background: var(--accent-soft, #e7f6f8);
+  color: var(--accent, #0f7f8d);
 }
 
 .save-status--conflict,
 .save-status--error {
-  border-color: rgba(220, 38, 38, 0.5);
-  background: rgba(220, 38, 38, 0.12);
-  color: #fecaca;
+  border-color: var(--danger-border, #fecaca);
+  background: var(--danger-bg, #fef2f2);
+  color: var(--danger, #dc2626);
 }
 
 .save-status--readonly {
-  border-color: rgba(148, 163, 184, 0.4);
-  background: rgba(148, 163, 184, 0.08);
-  color: #94a3b8;
+  border-color: var(--border, #dde5ee);
+  background: var(--bg-surface-soft, #f8fafc);
+  color: var(--text-muted, #667085);
 }
 
-/* v1.18.5 #38：「导出 ▾」二级菜单 */
+/* 导出 Portal 下拉菜单 */
 .save-status__dropdown {
-  position: relative;
-  display: inline-block;
+  flex-shrink: 0;
 }
 
 .save-status__dropdown-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  margin-top: 4px;
-  background: #1e293b;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  z-index: 1000;
-  min-width: 160px;
-  padding: 4px;
+  min-width: 168px;
+  padding: 5px;
+}
+
+.save-status__dropdown-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
 .save-status__dropdown-item {
-  font-size: 12px;
-  padding: 6px 12px;
-  border-radius: 4px;
+  font-size: 12.5px;
+  font-family: inherit;
+  padding: 7px 10px;
+  border-radius: var(--radius-xs, 5px);
   border: none;
   background: transparent;
-  color: #e2e8f0;
+  color: var(--text-primary, #182230);
   cursor: pointer;
   text-align: left;
   white-space: nowrap;
-  transition: background 0.15s ease;
+  transition: background-color 0.12s ease;
 }
 
-.save-status__dropdown-item:hover {
-  background: rgba(148, 163, 184, 0.2);
+.save-status__dropdown-item:hover:not(:disabled) {
+  background: var(--bg-surface-hover, #f1f5f9);
 }
 
-/* 阶段 4 P4D：草稿状态文案（与主版本 dirty 视觉拆开 — 判断点 4）*/
+.save-status__dropdown-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 阶段 4 P4D：草稿状态文案（与主版本 dirty 视觉拆开 — 判断点 4） */
 .save-status__draft {
   display: inline-block;
-  margin-left: 8px;
+  margin-left: 2px;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-muted, #667085);
   white-space: nowrap;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
 }
 
 .save-status__draft--saving {
-  color: #2563eb;
+  color: var(--info, #2563eb);
 }
 
 .save-status__draft--saved {
-  color: #16a34a;
+  color: var(--success, #15803d);
 }
 
 .save-status__draft--failed {
-  color: #ea580c;
+  color: var(--warning, #b45309);
 }
 
 .save-status__draft--too_large,
 .save-status__draft--quota {
-  color: #dc2626;
+  color: var(--danger, #dc2626);
   font-weight: 600;
 }

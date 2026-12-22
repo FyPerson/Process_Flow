@@ -1,18 +1,20 @@
-/* Main Container */
+/* Main Container（P1 + S0 R5：垂直 flex 列，画布主区 flex:1 + 底部 38px 正常流标签栏，只扣减一次高度） */
 .flow-canvas-container {
   width: 100%;
   height: 100%;
   position: relative;
-  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas, #f6f9fc);
   overflow: hidden;
 }
 
-/* Sidebar Area - Absolute Positioned Overlay */
+/* Sidebar Area - Absolute Positioned Overlay（P2 替换为悬浮 Dock；P1 先避开底部 38px 标签栏） */
 .flow-sidebar {
   position: absolute;
   left: 0;
   top: 0;
-  bottom: 0;
+  bottom: var(--tabbar-h, 38px);
   width: 240px;
   background: rgba(255, 255, 255, 0.95);
   /* Slightly more opaque */
@@ -202,17 +204,14 @@
   margin: 2px 0 !important;
 }
 
-/* dedicated Canvas Area (Full Size Background) */
+/* dedicated Canvas Area (P1 + S0 R5：flex:1 占满底栏上方全部空间，沿用全局唯一 --detail-panel-width) */
 .canvas-area {
-  --detail-panel-width: 480px;
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: relative;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: calc(100% - 40px); /* 为底部标签栏预留 40px 空间 */
   z-index: 1;
-  /* Below sidebar */
-  background-color: #f8fafc;
+  background-color: var(--bg-canvas, #f6f9fc);
 }
 
 /* React Flow 样式覆盖 */

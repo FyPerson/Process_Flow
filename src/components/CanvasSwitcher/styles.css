@@ -1,85 +1,85 @@
-/* 画布切换下拉（P3F-3） */
+/* 画布切换下拉（P3F-3；P1 亮洁工作台令牌化 + Portal Popover + R7 收缩） */
 
 .canvas-switcher {
-  position: relative;
-  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .canvas-switcher-trigger {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #1e293b;
-  border: 1px solid #334155;
-  color: #e2e8f0;
-  padding: 6px 12px;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--bg-surface-soft, #f8fafc);
+  border: 1px solid var(--border, #dde5ee);
+  color: var(--text-primary, #182230);
   font-size: 13px;
-  border-radius: 4px;
+  font-weight: 500;
+  font-family: inherit;
+  border-radius: var(--radius-sm, 8px);
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-  max-width: 280px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  max-width: 240px;
+  min-width: 0;
 }
 
-.canvas-switcher-trigger:hover {
-  background: #334155;
-  border-color: #475569;
+.canvas-switcher-trigger:hover,
+.canvas-switcher-trigger.open {
+  background: var(--bg-surface-hover, #f1f5f9);
+  border-color: var(--border-strong, #c8d3e0);
 }
 
 .canvas-switcher-trigger-label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 220px;
+  min-width: 0;
 }
 
 .canvas-switcher-trigger-arrow {
-  font-size: 9px;
-  color: #94a3b8;
+  font-size: 10px;
+  color: var(--text-muted, #667085);
   flex-shrink: 0;
 }
 
 .canvas-switcher-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 6px;
-  min-width: 280px;
+  min-width: 268px;
   max-width: 360px;
   max-height: 400px;
   overflow-y: auto;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-  z-index: 100;
-  padding: 4px;
+  padding: 6px;
 }
 
 .canvas-switcher-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
   background: transparent;
   border: none;
-  color: #e2e8f0;
-  padding: 6px 10px;
+  color: var(--text-primary, #182230);
+  padding: 7px 10px;
   font-size: 13px;
-  border-radius: 4px;
+  font-family: inherit;
+  border-radius: var(--radius-xs, 5px);
   cursor: pointer;
   text-align: left;
-  transition: background 0.1s;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .canvas-switcher-item:hover {
-  background: #334155;
+  background: var(--bg-surface-hover, #f1f5f9);
 }
 
 .canvas-switcher-item-active {
-  background: #1e3a8a;
+  background: var(--accent-soft, #e7f6f8);
+  color: var(--accent, #0f7f8d);
+  font-weight: 600;
 }
 
 .canvas-switcher-item-active:hover {
-  background: #1e40af;
+  background: var(--accent-soft, #e7f6f8);
 }
 
 .canvas-switcher-item-icon {
@@ -87,57 +87,65 @@
   flex-shrink: 0;
 }
 
-/* 2026-05-08：[公共画布] / [个人] / [老张的] 等前缀；与 name 用颜色区分让用户更容易扫 */
 .canvas-switcher-item-prefix {
-  color: #94a3b8;
-  font-size: 12px;
+  color: var(--text-muted, #667085);
+  font-size: 11.5px;
+  font-weight: 500;
   flex-shrink: 0;
+}
+
+.canvas-switcher-item-active .canvas-switcher-item-prefix {
+  color: var(--accent, #0f7f8d);
 }
 
 .canvas-switcher-item-name {
   flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .canvas-switcher-item-mark {
-  color: #60a5fa;
-  font-size: 11px;
+  color: var(--accent, #0f7f8d);
+  font-size: 12px;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
 .canvas-switcher-divider {
   height: 1px;
-  background: #334155;
+  background: var(--border-soft, #ebf0f5);
   margin: 4px 0;
 }
 
 .canvas-switcher-loading,
 .canvas-switcher-empty {
-  color: #94a3b8;
+  color: var(--text-muted, #667085);
   font-size: 12px;
-  padding: 8px 10px;
+  padding: 10px;
   text-align: center;
 }
 
 .canvas-switcher-error {
-  color: #fecaca;
+  color: var(--danger, #dc2626);
   font-size: 12px;
   padding: 8px 10px;
-  background: #450a0a;
-  border-radius: 4px;
+  background: var(--danger-bg, #fef2f2);
+  border: 1px solid var(--danger-border, #fecaca);
+  border-radius: var(--radius-xs, 5px);
   margin: 4px;
 }
 
 /* 阶段 4 P4C：列表页"X 人在编辑"角标 */
 .canvas-switcher-item-editors {
   display: inline-block;
-  margin-left: 6px;
+  margin-left: 4px;
   font-size: 11px;
-  color: #93c5fd;
-  background: #1e3a5f;
-  border-radius: 8px;
-  padding: 1px 6px;
+  color: var(--accent, #0f7f8d);
+  background: var(--accent-soft, #e7f6f8);
+  border: 1px solid var(--accent-border, #9fd8df);
+  border-radius: 999px;
+  padding: 0 6px;
   flex-shrink: 0;
 }

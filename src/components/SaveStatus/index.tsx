@@ -15,9 +15,10 @@
 //
 // 不依赖外部 UI 库；纯 React 文本节点渲染（XSS 安全）
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ApiError } from '../../api/canvases';
 import type { DraftStatus } from '../../hooks/useDraftAutosave';
+import { Popover } from '../ui';
 import './styles.css';
 
 export interface SaveStatusProps {
@@ -116,9 +117,8 @@ function formatServerError(err: ApiError): string {
 }
 
 /**
- * 导出下拉菜单（v1.18.5 #38）
+ * 导出下拉菜单（v1.18.5 #38；P1 改为 Portal Popover，满足 S0 R3 + R9）
  * 点击主按钮展开 → 内含 📷 PNG + 📋 JSON 两个子项 → 点子项触发回调 + 自动收起
- * 点外面也自动收起（document mousedown listener）
  *
  * 单项时（如 readOnly 仅 PNG）退化为单按钮，不展开
  */
@@ -140,19 +140,6 @@ function ExportDropdown({
   exportingImage?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const wrapperRef = useRef<HTMLDivElement>(null);
-
-  // 点击外部关闭
-  useEffect(() => {
-    if (!open) return;
-    function handleClickOutside(e: MouseEvent) {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [open]);
 
   // 单项退化：只有 image 没有 json → 直接当单按钮，不展开
   if (onExportImage && !onExportJson) {
@@ -185,50 +172,57 @@ function ExportDropdown({
   if (!onExportImage && !onExportJson) return null;
 
   return (
-    <div className="save-status__dropdown" ref={wrapperRef}>
-      <button
-        type="button"
-        className="save-status__btn"
-        onClick={() => setOpen((v) => !v)}
-        title={title}
-        aria-expanded={open}
-        aria-haspopup="menu"
-      >
-        {label} ▾
-      </button>
-      {open && (
-        <div className="save-status__dropdown-menu" role="menu">
-          {onExportImage && (
-            <button
-              type="button"
-              className="save-status__dropdown-item"
-              onClick={() => {
-                setOpen(false);
-                onExportImage();
-              }}
-              disabled={exportingImage}
-              role="menuitem"
-            >
-              {exportingImage ? '⏳ 正在生成图片…' : '📷 导出 PNG 图片'}
-            </button>
-          )}
-          {onExportJson && (
-            <button
-              type="button"
-              className="save-status__dropdown-item"
-              onClick={() => {
-                setOpen(false);
-                onExportJson();
-              }}
-              role="menuitem"
-              title={jsonTitle}
-            >
-              {jsonLabel}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      align="end"
+      group="topbar"
+      className="save-status__dropdown"
+      contentClassName="save-status__dropdown-menu"
+      trigger={
+        <button
+          type="button"
+          className={`save-status__btn ${open ? 'save-status__btn--active' : ''}`}
+          onClick={() => setOpen((v) => !v)}
+          title={title}
+          aria-expanded={open}
+          aria-haspopup="menu"
+        >
+          {label} ▾
+        </button>
+      }
+    >
+      <div className="save-status__dropdown-list" role="menu">
+        {onExportImage && (
+          <button
+            type="button"
+            className="save-status__dropdown-item"
+            onClick={() => {
+              setOpen(false);
+              onExportImage();
+            }}
+            disabled={exportingImage}
+            role="menuitem"
+          >
+            {exportingImage ? '⏳ 正在生成图片…' : '📷 导出 PNG 图片'}
+          </button>
+        )}
+        {onExportJson && (
+          <button
+            type="button"
+            className="save-status__dropdown-item"
+            onClick={() => {
+              setOpen(false);
+              onExportJson();
+            }}
+            role="menuitem"
+            title={jsonTitle}
+          >
+            {jsonLabel}
+          </button>
+        )}
+      </div>
+    </Popover>
   );
 }
 
@@ -366,11 +360,12 @@ export function SaveStatus(props: SaveStatusProps) {
   //   - 「导出本地副本」用内存数据（用户改动还没保存的版本，要保的就是这份）
   //   - 「导出」服务端版本才是 server 当前 JSON（用户也可能想存一份做对比）
   if (autoSaveDisabled && conflict) {
+    const conflictSummary = `有人改过了（服务端 v${conflict.currentVersion}）；本地改动暂未保存`;
     return (
       <div className="save-status save-status--conflict">
         <span className="save-status__icon">⚠️</span>
-        <span className="save-status__text">
-          有人改过了（服务端 v{conflict.currentVersion}）；本地改动暂未保存
+        <span className="save-status__text" title={conflictSummary}>
+          {conflictSummary}
         </span>
         {exportLocalDropdown}
         {saveAsPrivateCopyButton}

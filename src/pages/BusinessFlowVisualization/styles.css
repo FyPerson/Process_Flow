@@ -3,156 +3,81 @@
   flex-direction: column;
   height: 100%;
   width: 100%;
-  background: #0f172a;
+  background: var(--bg-app, #f4f7fb);
 }
 
-.flow-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px 32px;
-  background: linear-gradient(135deg, rgba(30, 41, 59, 0.95) 0%, rgba(15, 23, 42, 0.95) 100%);
-  backdrop-filter: blur(12px);
-  border-bottom: 2px solid rgba(139, 92, 246, 0.3);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  flex-shrink: 0;
-  /* P3F-3: 给顶栏建立 stacking context，让 CanvasSwitcher 下拉能盖在 .flow-content（含 React Flow）之上 */
-  position: relative;
-  z-index: 50;
-}
-
-.header-left {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.flow-title {
-  font-size: 28px;
-  font-weight: 700;
-  color: #f8fafc;
-  letter-spacing: 1.2px;
-  margin: 0;
-  background: linear-gradient(135deg, #a78bfa 0%, #8b5cf6 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.flow-subtitle {
-  font-size: 14px;
-  color: rgba(248, 250, 252, 0.6);
-  margin: 0;
-  letter-spacing: 0.5px;
-}
-
-/* P3F-3: 顶栏中央插槽（CanvasSwitcher） */
-.flow-header-center {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  justify-content: center;
-  padding: 0 16px;
-  min-width: 0;
-}
-
-.flow-info {
-  display: flex;
-  gap: 16px;
-}
-
-/* P3F-3: 空状态引导卡片（债务 #17）—— 浮在 FlowCanvas 之上，不阻塞操作 */
+/* 空状态引导卡片（债务 #17；P1 亮洁工作台令牌化）—— 浮在 FlowCanvas 之上，不阻塞操作 */
 .bfv-empty-guide {
   position: absolute;
-  top: 80px;
+  top: 28px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 10;
-  pointer-events: none; /* 不挡节点交互；卡片本身没有 actionable 元素 */
+  z-index: var(--z-canvas-float, 20);
+  pointer-events: none;
 }
 
 .bfv-empty-guide-card {
-  background: rgba(30, 41, 59, 0.95);
-  border: 1px solid #475569;
-  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-lg, 14px);
   padding: 16px 20px;
-  max-width: 480px;
-  color: #e2e8f0;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  max-width: 460px;
+  color: var(--text-primary, #182230);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
   pointer-events: auto;
 }
 
 .bfv-empty-guide-card h3 {
   margin: 0 0 8px;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
-  color: #f8fafc;
+  color: var(--text-primary, #182230);
 }
 
 .bfv-empty-guide-card p {
   margin: 0 0 8px;
   font-size: 13px;
-  color: #cbd5e1;
-  line-height: 1.5;
+  color: var(--text-secondary, #475467);
+  line-height: 1.55;
 }
 
 .bfv-empty-guide-card ul {
   margin: 0;
-  padding-left: 20px;
+  padding-left: 18px;
   font-size: 13px;
-  color: #cbd5e1;
+  color: var(--text-secondary, #475467);
   line-height: 1.7;
 }
 
 .bfv-empty-guide-card strong {
-  color: #60a5fa;
+  color: var(--accent, #0f7f8d);
   font-weight: 600;
 }
 
-.info-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  font-weight: 600;
-  color: rgba(248, 250, 252, 0.9);
-  padding: 8px 16px;
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.2) 0%, rgba(100, 116, 139, 0.2) 100%);
-  border: 1px solid rgba(139, 92, 246, 0.3);
-  border-radius: 8px;
-  transition: all 0.3s ease;
-}
-
-.info-item:hover {
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.3) 0%, rgba(100, 116, 139, 0.3) 100%);
-  border-color: rgba(139, 92, 246, 0.5);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 8px rgba(139, 92, 246, 0.2);
-}
-
-.info-icon {
-  font-size: 16px;
-}
-
-/* Day 4 D-14 + X2 + H3：取消冲突弹窗后顶栏可重开入口 */
+/* Day 4 D-14 + X2 + H3：取消冲突弹窗后顶栏可重开入口（R7 锁定 flex-shrink: 0） */
 .bfv-pending-conflict-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 5px;
+  height: 32px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: #fef3c7;
-  padding: 8px 14px;
-  background: rgba(220, 38, 38, 0.85);
-  border: 1px solid #f87171;
-  border-radius: 6px;
+  color: #ffffff;
+  padding: 0 11px;
+  background: var(--danger, #dc2626);
+  border: 1px solid var(--danger, #dc2626);
+  border-radius: var(--radius-sm, 8px);
   cursor: pointer;
   font-family: inherit;
-  transition: background 0.15s;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-sm);
+  transition: background-color 0.15s ease;
 }
 
 .bfv-pending-conflict-btn:hover {
-  background: rgba(220, 38, 38, 1);
+  background: #b91c1c;
 }
 
 .flow-content {
@@ -167,10 +92,52 @@
   justify-content: center;
   height: 100%;
   width: 100%;
-  background: #0f172a;
+  background: var(--bg-app, #f4f7fb);
 }
 
 .loading-spinner {
-  color: #f8fafc;
-  font-size: 18px;
+  color: var(--text-muted, #667085);
+  font-size: 14px;
+}
+
+.bfv-error-card {
+  max-width: 440px;
+  width: calc(100% - 32px);
+  text-align: center;
+  padding: 24px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-lg, 14px);
+  box-shadow: var(--shadow-md);
+}
+
+.bfv-error-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--danger, #dc2626);
+  margin-bottom: 10px;
+}
+
+.bfv-error-desc {
+  font-size: 13px;
+  color: var(--text-secondary, #475467);
+  margin-bottom: 16px;
+  line-height: 1.5;
+}
+
+.bfv-error-btn {
+  padding: 7px 16px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--accent, #0f7f8d);
+  color: #ffffff;
+  border: 1px solid var(--accent, #0f7f8d);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.bfv-error-btn:hover {
+  background: var(--accent-hover, #0c6a76);
 }

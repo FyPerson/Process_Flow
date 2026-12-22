@@ -13,6 +13,12 @@ interface CanvasTabBarProps {
   onDuplicateSheet?: (sheetId: string) => void;
   /** 只读：隐藏添加/删除/改名/复制入口；保留切换 tab */
   readOnly?: boolean;
+  /** P1：底部状态栏右侧低存在感统计（画布 / 节点 / 连线） */
+  stats?: {
+    sheets: number;
+    nodes: number;
+    edges: number;
+  };
 }
 
 // 右键菜单状态
@@ -32,6 +38,7 @@ export function CanvasTabBar({
   onRenameSheet,
   onDuplicateSheet,
   readOnly = false,
+  stats,
 }: CanvasTabBarProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
@@ -336,6 +343,17 @@ export function CanvasTabBar({
         >
           ▶
         </button>
+      )}
+
+      {/* P1：底部栏右侧低存在感统计（接管原 .flow-header 统计徽章） */}
+      {stats && (
+        <div className="canvas-tab-stats" aria-label="画布统计">
+          <span>画布 {stats.sheets}</span>
+          <span className="canvas-tab-stats-dot" aria-hidden="true">·</span>
+          <span>节点 {stats.nodes}</span>
+          <span className="canvas-tab-stats-dot" aria-hidden="true">·</span>
+          <span>连线 {stats.edges}</span>
+        </div>
       )}
 
       {/* 右键菜单 - 使用 Portal 渲染到 body，避免被父元素裁剪 */}
