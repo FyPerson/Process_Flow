@@ -57,10 +57,11 @@ export function Navigation() {
     return undefined;
   }, [sysMenuOpen]);
 
-  // 昵称弹窗按 Escape 关闭
+  // 昵称弹窗按 Escape 关闭（R4：中文输入法组合态放行）
   useEffect(() => {
     if (!nickDialog) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape' && !nickSubmitting) {
         e.stopPropagation();
         setNickDialog(null);
@@ -312,6 +313,7 @@ export function Navigation() {
                   setNickDialog((d) => (d ? { ...d, value: e.target.value } : d))
                 }
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter' && !nickSubmitting && nickDialog.value.trim().length >= 1) {
                     void handleSubmitNickname();
                   }

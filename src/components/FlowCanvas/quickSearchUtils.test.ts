@@ -42,7 +42,7 @@ test('filterCanvasNodes: 按名称、描述、类型中文名和父容器名匹�
   const lane = makeNode('l_1', {
     type: 'lane',
     position: { x: 0, y: 0 },
-    data: { id: 'l_1', name: '法务泳道', type: 'lane', expandable: false },
+    data: { id: 'l_1', name: '法务泳道', label: '合规审查专区', type: 'lane', expandable: false },
   });
 
   const nodes = [group, child, lane];
@@ -61,6 +61,11 @@ test('filterCanvasNodes: 按名称、描述、类型中文名和父容器名匹�
   );
   assert.deepEqual(
     filterCanvasNodes(nodes, '泳道').map((i) => i.id),
+    ['l_1'],
+  );
+  // R5：同时存在不同 name 与 label 时，两者均可检索命中
+  assert.deepEqual(
+    filterCanvasNodes(nodes, '合规审查').map((i) => i.id),
     ['l_1'],
   );
 });
@@ -128,6 +133,15 @@ test('R5: computeCompensatedCenter 在详情面板打开时正确左移视觉中
     panelWidth: 360,
   });
   assert.deepEqual(withPanelAtHalfZoom, { x: 1360, y: 500 });
+
+  // R1：showPanel=true 但此前未选中节点时，按选中后预计可见态计算补偿，避免右偏 240px
+  const showPanelFirstSelect = computeCompensatedCenter({
+    nodeCenter: { x: 800, y: 400 },
+    targetZoom: 1,
+    panelVisible: true,
+    panelWidth: 480,
+  });
+  assert.deepEqual(showPanelFirstSelect, { x: 1040, y: 400 });
 });
 
 test('R2: shouldInterceptQuickSearchShortcut 严格排除弹窗、输入控件、IME 与已阻止事件', () => {

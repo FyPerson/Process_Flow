@@ -1311,6 +1311,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           onClose={() => setQuickSearchOpen(false)}
           nodes={safeNodes}
           panelVisible={panelVisible}
+          willPanelBeVisibleAfterSelect={showPanel}
           onSelectNode={handleQuickSearchSelect}
         />
 

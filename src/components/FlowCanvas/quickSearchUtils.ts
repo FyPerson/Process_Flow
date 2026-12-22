@@ -45,6 +45,9 @@ export function filterCanvasNodes(
 
   const items: QuickSearchItem[] = [];
   for (const node of nodes) {
+    const data = node.data as (FlowNodeData & { label?: string }) | undefined;
+    const rawName = typeof data?.name === 'string' ? data.name.trim() : '';
+    const rawLabel = typeof data?.label === 'string' ? data.label.trim() : '';
     const title = getNodeSearchTitle(node);
     const typeLabel = getNodeTypeLabel(node);
     const description = typeof node.data?.description === 'string' ? node.data.description : '';
@@ -53,7 +56,8 @@ export function filterCanvasNodes(
     const laneName = typeof node.data?.lane === 'string' ? node.data.lane : '';
 
     if (normalized) {
-      const haystack = `${title}\n${description}\n${typeLabel}\n${parentTitle ?? ''}\n${laneName}`.toLowerCase();
+      // R5：展示标题保持优先级，检索文本同时纳入独立的 name 与 label，避免同存不同值时漏搜
+      const haystack = `${title}\n${rawName}\n${rawLabel}\n${description}\n${typeLabel}\n${parentTitle ?? ''}\n${laneName}`.toLowerCase();
       if (!haystack.includes(normalized)) continue;
     }
 
