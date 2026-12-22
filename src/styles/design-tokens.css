@@ -1,0 +1,79 @@
+/* =====================================================================
+   全站统一 Design Tokens（亮洁专业工作台 · Teal 主色）
+   蓝本：tmp-mockup/redesign-demo.html
+   方案：docs/规划/整页UI重构/方案_20261222_v0.3.md §2.1 & §2.2
+   ===================================================================== */
+:root {
+  /* 表面与画布基底 */
+  --bg-app: #f4f7fb;
+  --bg-canvas: #f6f9fc;
+  --bg-surface: #ffffff;
+  --bg-surface-soft: #f8fafc;
+  --bg-surface-hover: #f1f5f9;
+  --bg-muted: #eef2f6;
+
+  /* 边框 */
+  --border: #dde5ee;
+  --border-soft: #ebf0f5;
+  --border-strong: #c8d3e0;
+
+  /* 文本层级 */
+  --text-primary: #182230;
+  --text-secondary: #475467;
+  --text-muted: #667085;
+  --text-soft: #98a2b3;
+
+  /* 唯一品牌强调色：Teal（克制使用，彩度留给业务节点与现状标注） */
+  --accent: #0f7f8d;
+  --accent-hover: #0c6a76;
+  --accent-soft: #e7f6f8;
+  --accent-border: #9fd8df;
+
+  /* 语义色 */
+  --success: #15803d;
+  --success-bg: #ecfdf3;
+  --success-border: #bbf7d0;
+  --warning: #b45309;
+  --warning-bg: #fffbeb;
+  --warning-border: #fde68a;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --danger-border: #fecaca;
+  --info: #2563eb;
+  --info-bg: #eff6ff;
+  --info-border: #bfdbfe;
+
+  /* 阴影层级 */
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-md: 0 6px 20px rgba(16, 24, 40, 0.08), 0 1px 3px rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 16px 40px rgba(16, 24, 40, 0.14), 0 2px 6px rgba(16, 24, 40, 0.05);
+
+  /* 圆角 */
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  /* 骨架尺寸（R5：全站唯一面板宽变量 --detail-panel-width；段 1 固定 480px，段 2 P3 切 360px） */
+  --header-h: 52px;
+  --tabbar-h: 38px;
+  --detail-panel-width: 480px;
+
+  /* z-index 分层契约（R3：跨区浮层与弹窗统一 Portal 挂 document.body） */
+  --z-canvas-float: 20;
+  --z-tabbar: 40;
+  --z-detail-panel: 100;
+  --z-topbar: 200;
+  --z-context-menu: 900;
+  --z-popover: 1100;
+  --z-nick-dialog: 1500;
+  --z-draft-recovery: 2000;
+  --z-toast: 3000;
+  --z-modal-critical: 4000;
+
+  /* 字体 */
+  --font-sans:
+    'PingFang SC', 'Microsoft YaHei', 'Segoe UI', -apple-system, BlinkMacSystemFont,
+    system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+}

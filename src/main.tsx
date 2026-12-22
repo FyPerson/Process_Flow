@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import './styles/design-tokens.css';
 import './index.css';
 
 // 注意：不要抑制 ResizeObserver 错误
