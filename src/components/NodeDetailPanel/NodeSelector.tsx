@@ -43,6 +43,7 @@ export function NodeSelector({ currentNodeId, allNodes, onSelect, excludeIds = [
         }
 
         function handleKeyDown(event: KeyboardEvent) {
+            if (event.isComposing || event.keyCode === 229) return;
             if (event.key === 'Escape') {
                 event.stopPropagation();
                 setIsOpen(false);

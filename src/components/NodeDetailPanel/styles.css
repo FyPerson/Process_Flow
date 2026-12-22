@@ -585,6 +585,9 @@ select.info-input:disabled {
 .related-tag-remove {
   cursor: pointer;
   color: var(--text-muted, #667085);
+  background: transparent;
+  border: none;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -595,9 +598,14 @@ select.info-input:disabled {
   line-height: 1;
 }
 
-.related-tag-remove:hover {
+.related-tag-remove:hover:not(:disabled) {
   background: var(--danger-bg, #fef2f2);
   color: var(--danger, #dc2626);
+}
+
+.related-tag-remove:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .node-selector-wrapper {

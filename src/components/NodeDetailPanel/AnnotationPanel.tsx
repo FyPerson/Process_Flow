@@ -73,14 +73,24 @@ export function AnnotationPanel({
   const [showResolved, setShowResolved] = useState(false);
   const [mutationError, setMutationError] = useState<{ id: number; error: ApiError } | null>(null);
 
-  const { unresolved, resolved } = useMemo(() => {
-    const u: Annotation[] = [];
-    const r: Annotation[] = [];
-    for (const a of annotations) {
-      (a.status === 'unresolved' ? u : r).push(a);
+  // R4：保留未解决/已解决分类计数，同时展示列表按 created_at 正序统一过滤渲染
+  const { unresolvedCount, resolvedCount, visibleAnnotations } = useMemo(() => {
+    const sorted = [...annotations].sort((a, b) => a.created_at - b.created_at);
+    let uCount = 0;
+    let rCount = 0;
+    for (const a of sorted) {
+      if (a.status === 'unresolved') uCount += 1;
+      else rCount += 1;
     }
-    return { unresolved: u, resolved: r };
-  }, [annotations]);
+    const visible = showResolved
+      ? sorted
+      : sorted.filter((a) => a.status === 'unresolved');
+    return {
+      unresolvedCount: uCount,
+      resolvedCount: rCount,
+      visibleAnnotations: visible,
+    };
+  }, [annotations, showResolved]);
 
   if (!enabled) {
     return (
@@ -163,9 +173,9 @@ export function AnnotationPanel({
       </Card>
 
       <Card
-        title={`批注（未解决 ${unresolved.length} / 已解决 ${resolved.length}）`}
+        title={`批注（未解决 ${unresolvedCount} / 已解决 ${resolvedCount}）`}
         extra={
-          resolved.length > 0 ? (
+          resolvedCount > 0 ? (
             <label className="annotation-toggle-resolved">
               <input
                 type="checkbox"
@@ -186,13 +196,13 @@ export function AnnotationPanel({
           <div className="empty-hint">
             <div className="hint-text">暂无批注，添加第一条吧。</div>
           </div>
-        ) : unresolved.length === 0 && !showResolved ? (
+        ) : visibleAnnotations.length === 0 ? (
           <div className="empty-hint">
             <div className="hint-text">当前无未解决批注，可勾选右上角查看已解决记录。</div>
           </div>
         ) : (
           <div className="annotation-list">
-            {unresolved.map((a) => (
+            {visibleAnnotations.map((a) => (
               <AnnotationItem
                 key={a.id}
                 annotation={a}
@@ -204,19 +214,6 @@ export function AnnotationPanel({
                 onDismissError={() => setMutationError(null)}
               />
             ))}
-            {showResolved &&
-              resolved.map((a) => (
-                <AnnotationItem
-                  key={a.id}
-                  annotation={a}
-                  canClose={canCloseAnnotation(a, user, nodeCreatorId)}
-                  isPending={isAnnotationPending(a.id)}
-                  mutationError={mutationError?.id === a.id ? mutationError.error : null}
-                  onResolve={handleResolve}
-                  onReopen={handleReopen}
-                  onDismissError={() => setMutationError(null)}
-                />
-              ))}
           </div>
         )}
       </Card>

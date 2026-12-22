@@ -72,6 +72,10 @@ export const DatabaseTableEditor = memo(function DatabaseTableEditor({
       required: false,
     });
     newTables[tableIndex] = { ...newTables[tableIndex], fields: currentFields };
+    // R5：清空当前表搜索词，确保新增的空字段卡片立即可见，避免用户误重复点击
+    if (fieldSearchQuery[tableIndex]) {
+      setFieldSearchQuery((prev) => ({ ...prev, [tableIndex]: '' }));
+    }
     onTablesChange(newTables);
   };
 

@@ -77,22 +77,24 @@ export const GroupPropertiesPanel = memo(function GroupPropertiesPanel({
 
   const handleAddRelatedNode = useCallback(
     (targetId: string) => {
+      if (!canEdit) return;
       if (!relatedNodeIds.includes(targetId)) {
         const newIds = [...relatedNodeIds, targetId];
         setRelatedNodeIds(newIds);
         onGroupChange(groupData.id, { relatedNodeIds: newIds });
       }
     },
-    [relatedNodeIds, groupData.id, onGroupChange],
+    [canEdit, relatedNodeIds, groupData.id, onGroupChange],
   );
 
   const handleRemoveRelatedNode = useCallback(
     (targetId: string) => {
+      if (!canEdit) return;
       const newIds = relatedNodeIds.filter((id) => id !== targetId);
       setRelatedNodeIds(newIds);
       onGroupChange(groupData.id, { relatedNodeIds: newIds });
     },
-    [relatedNodeIds, groupData.id, onGroupChange],
+    [canEdit, relatedNodeIds, groupData.id, onGroupChange],
   );
 
   return (
@@ -153,13 +155,15 @@ export const GroupPropertiesPanel = memo(function GroupPropertiesPanel({
                       {node?.type === 'group' && '📁 '}
                       {String(node?.data?.label || node?.data?.name || id)}
                     </span>
-                    <span
+                    <button
+                      type="button"
                       className="related-tag-remove"
                       onClick={() => handleRemoveRelatedNode(id)}
                       title="移除关联"
+                      aria-label="移除关联"
                     >
                       ×
-                    </span>
+                    </button>
                   </div>
                 );
               })}

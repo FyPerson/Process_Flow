@@ -5,10 +5,10 @@
 // - 任何登录用户可触发（公开权限），不需 creator 校验
 // - 二次确认必填（codex 取舍 3：不做 toast undo，因为服务端不支持撤销）
 // - 已废弃节点 → 按钮 disabled，文案告知用户"恢复需 admin 介入或导入旧版本"
-// - P3：确认弹窗经 createPortal(..., document.body) 挂根级（z-index: --z-modal-critical 4000），
-//   脱离 .detail-panel 的 backdrop-filter 层叠上下文，并补全 useBackdropClickClose 与 Escape 关闭
+// - P3 + 外审 R2：确认弹窗经 createPortal(..., document.body) 挂根级（z-index: 4000），
+//   打开时聚焦「取消」按钮、限制 Tab 循环、关闭后恢复原焦点，且切节点时重置 confirmOpen
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Node } from '@xyflow/react';
 import type { FlowNodeData, NodeUpdateParams } from '../../types/flow';
@@ -17,15 +17,10 @@ import { useBackdropClickClose } from '../useBackdropClickClose';
 import { Card } from '../ui';
 
 interface DeprecateNodeSectionProps {
-  /** 当前节点数据（包含 is_deprecated / deprecated_by_username / deprecated_at） */
   nodeData: FlowNodeData;
-  /** 用于计算受影响的连线数（二次确认 dialog 显示影响范围） */
   allNodes: Node<FlowNodeData>[];
-  /** 当前画布所有连线（计算影响范围用） */
   edgeCount: { fromOrTo: number };
-  /** 触发标废弃（写 data.is_deprecated=true，由 onNodeChange → autosave 推到服务端） */
   onNodeChange: (id: string, updates: NodeUpdateParams) => void;
-  /** 只读模式（游客 / 归档画布）→ 隐藏整个区块 */
   readOnly: boolean;
 }
 
@@ -36,7 +31,13 @@ export function DeprecateNodeSection({
   readOnly,
 }: DeprecateNodeSectionProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const isDeprecated = !!nodeData.is_deprecated;
+
+  // 切换选中节点时重置确认弹窗，避免把前一个节点的确认态带到新节点
+  useEffect(() => {
+    setConfirmOpen(false);
+  }, [nodeData.id]);
 
   const deprecatedAtText = useMemo(
     () => formatDeprecatedAt(nodeData.deprecated_at),
@@ -47,6 +48,16 @@ export function DeprecateNodeSection({
     (nodeData.deprecated_by ? `用户 #${nodeData.deprecated_by}` : '');
 
   if (readOnly) return null;
+
+  const displayTargetName =
+    nodeData.name || (nodeData as FlowNodeData & { label?: string }).label || nodeData.id;
+
+  const handleCloseConfirm = () => {
+    setConfirmOpen(false);
+    requestAnimationFrame(() => {
+      triggerBtnRef.current?.focus();
+    });
+  };
 
   const handleConfirmDeprecate = () => {
     onNodeChange(nodeData.id, {
@@ -81,6 +92,7 @@ export function DeprecateNodeSection({
         </div>
       ) : (
         <button
+          ref={triggerBtnRef}
           type="button"
           className="panel-danger-btn"
           onClick={() => setConfirmOpen(true)}
@@ -91,9 +103,9 @@ export function DeprecateNodeSection({
 
       {confirmOpen && (
         <DeprecateConfirmDialog
-          nodeName={nodeData.name}
+          nodeName={displayTargetName}
           edgeCount={edgeCount.fromOrTo}
-          onCancel={() => setConfirmOpen(false)}
+          onCancel={handleCloseConfirm}
           onConfirm={handleConfirmDeprecate}
         />
       )}
@@ -115,13 +127,39 @@ function DeprecateConfirmDialog({
   onConfirm,
 }: DeprecateConfirmDialogProps) {
   const backdropHandlers = useBackdropClickClose(onCancel);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
+    // R2：打开不可逆操作确认弹窗时默认聚焦「取消」，并在弹窗内约束 Tab 循环
+    cancelBtnRef.current?.focus();
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCancel();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || !dialogRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !dialogRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -137,6 +175,7 @@ function DeprecateConfirmDialog({
       onMouseUp={backdropHandlers.onMouseUp}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="deprecate-modal-title"
@@ -158,7 +197,12 @@ function DeprecateConfirmDialog({
           </div>
         </div>
         <div className="deprecate-modal-actions">
-          <button type="button" className="deprecate-modal-btn" onClick={onCancel}>
+          <button
+            ref={cancelBtnRef}
+            type="button"
+            className="deprecate-modal-btn"
+            onClick={onCancel}
+          >
             取消
           </button>
           <button

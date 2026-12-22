@@ -162,6 +162,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
 
 
     const handleAddRelatedNode = (targetId: string) => {
+        if (!canEdit) return;
         if (!relatedNodeIds.includes(targetId)) {
             const newIds = [...relatedNodeIds, targetId];
             setRelatedNodeIds(newIds);
@@ -174,6 +175,7 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
     };
 
     const handleRemoveRelatedNode = (targetId: string) => {
+        if (!canEdit) return;
         const newIds = relatedNodeIds.filter(id => id !== targetId);
         setRelatedNodeIds(newIds);
         onNodeChange(selectedElement.data.id, {
@@ -322,11 +324,13 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
                                                     >
                                                         {String(node?.data?.label || node?.data?.name || id)}
                                                     </span>
-                                                    <span
+                                                    <button
+                                                        type="button"
                                                         className="related-tag-remove"
                                                         onClick={() => handleRemoveRelatedNode(id)}
                                                         title="移除关联"
-                                                    >×</span>
+                                                        aria-label="移除关联"
+                                                    >×</button>
                                                 </div>
                                             );
                                         })}
