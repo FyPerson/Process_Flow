@@ -1,0 +1,56 @@
+{
+  "verdict": "allow_with_conditions",
+  "summary": "未发现 critical/high 问题。#44 的卸载判定、style 冗余尺寸剥离和 deploy.ps1 重试的主体逻辑成立。有三处中等问题建议合入前或紧随其后修复：(1) 30s tick 没有同步采用 dirty 判定，在“基线为空”或“resetPending 且 dirty”时会把真实编辑当成基线吞掉，并使随后的卸载兜底也跳过；(2) 卸载 PUT 失败后去重键不清除，同内容再次离页时不再补发；(3) /draft 的 hasPendingSaveRef 在落盘结果出来前就清零，“返回登录”的失败确认只在 500ms 防抖窗口内的首次点击有效。对重点问题 2：按给定代码，只有 style.width/height 与 node.size 严格相等时才剥离，未发现会掩盖真实样式或缩放编辑的情形。对重点问题 4：try/catch 配合 Invoke-RestMethod 的重试在 PowerShell 5.1 + Stop 下逻辑可靠，仅有一处提示文案不准。以上均为静态审查结论，未执行任何测试。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "medium",
+      "location": "src/hooks/useDraftAutosave.ts：tick() 的 reset 分支与 lastSnapshotRef.current === null 分支；evaluateUnloadFlush 的 snapshot === lastSnapshot 分支",
+      "evidence": "evaluateUnloadFlush 仅在 !dirty 时 rebaseline，单测 3、6 也要求 dirty=true 时 flush。但 tick 中两个分支都不看 dirtyRef：检测到 reset 版本变化时直接执行 lastSnapshotRef.current = canonicalizeProject(cur) 并 return；lastSnapshotRef 为 null 时同样直接以当前快照为基线并 return。eager baseline effect 又只在 !dirty 时抓基线，因此 dirty=true 时这两种状态会一直留到 tick。",
+      "problem": "tick 与卸载路径语义不一致，会误吞真实改动。触发场景：(a) 主版本保存期间或刚完成时用户继续编辑，dirty 仍为 true 且 reset 未被消费；(b) dirty 状态下 enabled 因 isProjectLoading/canvasWritable 变化发生 true→false→true，主 effect 把基线清空；(c) canvasId 与 enabled 在同一次提交中变化，eager effect 先抓的基线被后面的 canvasId effect 清空，随后用户开始编辑。此时 tick 把含未保存编辑的快照设为基线并显示 no_changes，之后离页因 snapshot === lastSnapshot 被跳过，这批编辑在用户再次修改前不会进入草稿。另有一个窄边界：保存后立即撤销回旧基线内容时（resetPending 且 dirty，snapshot 等于旧 lastSnapshot），evaluateUnloadFlush 也会误判为 skip。主版本保存仍可用且 dirty 仍保留，故定为 medium。",
+      "suggestion": "让 tick 与卸载路径共用同一判定：仅当 !dirtyRef.current 时才 rebaseline；resetPending 且 dirty 时，消费 reset 版本、将旧基线视为 null，并继续走 PUT；基线为 null 且 dirty 时也继续走 PUT。evaluateUnloadFlush 中的相等比较应加上 !resetPending 条件。补充 tick 路径的“resetPending+dirty”“null 基线+dirty”以及“撤销回旧基线”用例。"
+    },
+    {
+      "id": "R2",
+      "severity": "medium",
+      "location": "src/hooks/useDraftAutosave.ts：flushOnUnload 末尾的 putDraft(...).catch",
+      "evidence": "lastFlushedUnloadKeyRef.current = decision.flushKey 在请求发出前写入，而 .catch(() => { /* 兜底失败不弹错 */ }) 不清除该键。tick 的失败分支也不清除。",
+      "problem": "visibilitychange(hidden) 不等于真正离页。用户切走标签时 PUT 若因网络或 5xx 失败，切回后内容未变，再次切走或关闭页面时会因 flushKey 相同被跳过，草稿没有落到服务端。通常下一次 30s tick 会补发，但在 tick 之前离页，或 tick 也失败后离页，就会丢失兜底；若当时基线为 null，还会叠加 R1，被 tick 直接吞掉。",
+      "suggestion": "在 catch 中，仅当 lastFlushedUnloadKeyRef.current 仍等于本次 flushKey 时将其置为 null。这样成功或在途时仍能去重，失败后允许重发。"
+    },
+    {
+      "id": "R3",
+      "severity": "medium",
+      "location": "src/pages/DraftSandbox/index.tsx：flushPendingSave、防抖 setTimeout 回调、handleBackToLogin",
+      "evidence": "flushPendingSave 先执行 hasPendingSaveRef.current = false 再调用 saveDraft，失败时不恢复；防抖回调同样先清零再保存。handleBackToLogin 只在 result && !result.ok 时弹确认，而 hasPendingSaveRef 为 false 时 flushPendingSave 返回 null，会直接 navigate('/')。",
+      "problem": "失败确认在多数实际场景下失效：(a) 存储已满或被禁用时，用户编辑后等待超过 500ms，防抖保存已失败并清零 pending，点击“返回登录”不弹确认直接离开；(b) 首次点击弹确认后选择取消，再次点击则不再确认；(c) 切走标签触发的 flushPendingSave(false) 失败时，既清掉 pending 又不更新 storageError，用户切回后看不到降级提示，返回登录也不拦截。结果是未落盘的改动在没有确认的情况下丢失。",
+      "suggestion": "仅在 saveDraft 返回 ok 后才将 hasPendingSaveRef 置为 false，失败时保持 true，防抖回调与 flushPendingSave 统一处理。visibilitychange 场景下组件仍挂载，应更新 storageError；只有 unmount cleanup 需要传 updateState=false。补充“防抖已失败后返回”和“取消后再次返回”两个用例。"
+    },
+    {
+      "id": "R4",
+      "severity": "low",
+      "location": "src/hooks/useDraftAutosave.ts：flushOnUnload 发送后不更新 lastSnapshotRef；tick 的 snapshot === lastSnapshotRef.current 分支",
+      "evidence": "卸载 flush 只记录 lastFlushedUnloadKeyRef，不更新 lastSnapshotRef。tick 和 evaluateUnloadFlush 在快照等于旧基线时直接视为无变化。",
+      "problem": "用户编辑为 v2 后切走标签，v2 已写入服务端草稿；切回后撤销到基线 v1，tick 与离页判定都认为无变化，服务端仍保留已撤销的 v2 草稿。下次打开可能提示恢复用户已放弃的内容。该行为在本次改动前已存在，但属于本轮草稿时序目标的残留边界。",
+      "suggestion": "卸载 PUT 成功后，若画布、baseVersion 和 reset 版本均未变化，则将 lastSnapshotRef 更新为已发送的快照，使后续撤销能被识别为变化并覆盖旧草稿。也可以登记为已知技术债。"
+    },
+    {
+      "id": "R5",
+      "severity": "low",
+      "location": "scripts/deploy.ps1：第 5 步 if ($healthLastErr -or -not $health) 分支",
+      "evidence": "Invoke-RestMethod 未抛异常即 break；若返回空响应体，$health 为空且 $healthLastErr 为 $null，随后输出“已重试 $maxHealthAttempts 次”，错误内容为空。",
+      "problem": "空响应时实际只请求了一次，日志却显示已重试 3 次且没有原因，会误导排障。脚本仍会 exit 1，不会产生假成功。",
+      "suggestion": "空响应时设置明确的错误信息并继续重试，或在失败文案中输出实际尝试次数，并单独说明“响应为空”。"
+    }
+  ],
+  "unverified_checks": [
+    "未执行任何测试、类型检查、构建、Playwright 或部署脚本；材料所述 824/824 通过、E1–E4 全绿等结果均为提交方自述。",
+    "未提供 useMultiCanvas.ts 完整源码，无法确认 dirty 与 project 是否在同一次提交中更新、save() 中 resetDraftAutosaveSnapshot() 与 setState 的先后顺序，以及 B 方案合并和冲突守卫的完整时序。",
+    "canonicalizeProject 不剥离冗余 style.width/height；evaluateUnloadFlush 在基线非空、快照不同但 dirty=false 时仍会 flush。若测量回传会写入 project，无编辑离页仍可能发 PUT。需确认 deepEqualStorageNodes 判等时是否保留原 project；E1 自述结果倾向于不会触发，但材料不足以静态证实。",
+    "未提供 handleRestoreDraft 与恢复弹窗实现，无法确认恢复草稿后 dirty、baseVersion 与基线的关系。",
+    "未提供 BusinessFlowVisualization/index.tsx 完整源码，无法确认 isProjectLoading 与 canvasWritable 在 dirty 状态下切换的实际频率，即 R1 场景 (b)、(c) 的触发概率。",
+    "未提供 storageNodeToFlowNode 及反向转换代码，关于样式剥离不掩盖真实编辑的结论仅基于比较函数本身，未覆盖分组、泳道、文本框各自的转换路径。",
+    "未提供 persistence.ts 与 useDraftHistory.ts，无法确认 saveDraft 是否捕获所有异常，以及 useDraftHistory 是否只在首次渲染使用初始数组。StrictMode 双执行 effect 会使 hasMountedSaveRef 失去首次跳过作用，开发环境会多一次初始内容保存；若 loadDraft 对损坏数据返回 null，可能以空画布覆盖原数据，需结合 persistence.ts 确认。",
+    "未能确认 deploy.ps1 的文件编码；若为无 BOM 的 UTF-8，Windows PowerShell 5.1 可能误读中文和符号，需在实际部署所用的 5.1 环境中验证。"
+  ]
+}

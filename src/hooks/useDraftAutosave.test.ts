@@ -13,9 +13,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canCommitDraftWrite,
   canonicalizeProject,
   evaluateTickSync,
   evaluateUnloadFlush,
+  type DraftWriteCommitCheckInput,
   type TickSyncInput,
   type UnloadFlushInput,
 } from './useDraftAutosave';
@@ -124,9 +126,12 @@ function mkUnloadInput(overrides: Partial<UnloadFlushInput> = {}): UnloadFlushIn
     canvasId: 10,
     baseVersion: 3,
     dirty: false,
+    hasDraftOnServer: false,
     snapshot: '{"sheets":[]}',
     lastSnapshot: '{"sheets":[]}',
     resetPending: false,
+    blockedSnapshot: null,
+    blockedReason: null,
     lastFlushedKey: null,
     bytes: 128,
     maxBytes: 60 * 1024,
@@ -134,7 +139,7 @@ function mkUnloadInput(overrides: Partial<UnloadFlushInput> = {}): UnloadFlushIn
   };
 }
 
-describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发去重)', () => {
+describe('evaluateUnloadFlush (债务 #44 + 双外审：无编辑不发草稿 + 阻塞一致 + 双发去重)', () => {
   it('1. 暂停 / 在途 / 缺上下文 → skip', () => {
     assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ paused: true, dirty: true, lastSnapshot: null })), { action: 'skip' });
     assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ inflight: true, dirty: true, lastSnapshot: null })), { action: 'skip' });
@@ -147,14 +152,14 @@ describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发
     const res = evaluateUnloadFlush(
       mkUnloadInput({ lastSnapshot: null, dirty: false, snapshot: '{"v":1}' }),
     );
-    assert.deepEqual(res, { action: 'rebaseline', snapshot: '{"v":1}' });
+    assert.deepEqual(res, { action: 'rebaseline', snapshot: '{"v":1}', consumeReset: false });
   });
 
   it('3. 加载后前 30s 有真实编辑立即离页（lastSnapshot=null & dirty=true）→ flush 保底', () => {
     const res = evaluateUnloadFlush(
       mkUnloadInput({ lastSnapshot: null, dirty: true, snapshot: '{"v":2}' }),
     );
-    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":2}' });
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":2}', consumeReset: false });
   });
 
   it('4. 内容与基线一致 → skip', () => {
@@ -164,7 +169,7 @@ describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发
     assert.deepEqual(res, { action: 'skip' });
   });
 
-  it('5. 主版本保存后触发 resetPending 且无新编辑 → rebaseline，防止复活已删草稿', () => {
+  it('5. 主版本保存后触发 resetPending 且无新编辑 → rebaseline 并消费 reset，防止复活已删草稿', () => {
     const res = evaluateUnloadFlush(
       mkUnloadInput({
         lastSnapshot: '{"v":1}',
@@ -173,10 +178,10 @@ describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发
         dirty: false,
       }),
     );
-    assert.deepEqual(res, { action: 'rebaseline', snapshot: '{"v":2}' });
+    assert.deepEqual(res, { action: 'rebaseline', snapshot: '{"v":2}', consumeReset: true });
   });
 
-  it('6. 主版本保存后用户又立即作了新编辑（resetPending & dirty=true）→ flush 保留新编辑', () => {
+  it('6. 主版本保存后用户又立即作了新编辑（resetPending & dirty=true）→ flush 并消费 reset', () => {
     const res = evaluateUnloadFlush(
       mkUnloadInput({
         lastSnapshot: '{"v":1}',
@@ -185,7 +190,7 @@ describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发
         dirty: true,
       }),
     );
-    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":3}' });
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":3}', consumeReset: true });
   });
 
   it('7. visibilitychange + pagehide 同一次离页连续触发 → 相同 flushKey 去重只发一次', () => {
@@ -213,7 +218,7 @@ describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发
         lastFlushedKey: '10:3:{"v":2}',
       }),
     );
-    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":4}' });
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":4}', consumeReset: false });
   });
 
   it('9. 超出 keepalive 60KB 限额 → too_large', () => {
@@ -238,23 +243,67 @@ describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发
         dirty: true,
       }),
     );
-    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":1}' });
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":1}', consumeReset: true });
+  });
+
+  it('11. 干净画布且本会话从未写过草稿（!dirty & !hasDraftOnServer）但快照变化 → 仅 rebaseline 不发幽灵草稿（Claude R2）', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":2}',
+        dirty: false,
+        hasDraftOnServer: false,
+      }),
+    );
+    assert.deepEqual(res, { action: 'rebaseline', snapshot: '{"v":2}', consumeReset: false });
+  });
+
+  it('12. 阻塞生命周期与 tick 对齐：未 reset 时命中 413/429 阻塞 → skip；发生 reset 后释放旧阻塞 → flush（Codex R3）', () => {
+    assert.deepEqual(
+      evaluateUnloadFlush(
+        mkUnloadInput({
+          lastSnapshot: '{"v":1}',
+          snapshot: '{"v":2}',
+          dirty: true,
+          blockedSnapshot: '{"v":2}',
+          blockedReason: 'quota',
+        }),
+      ),
+      { action: 'skip' },
+    );
+    assert.deepEqual(
+      evaluateUnloadFlush(
+        mkUnloadInput({
+          lastSnapshot: '{"v":1}',
+          snapshot: '{"v":2}',
+          dirty: true,
+          resetPending: true,
+          blockedSnapshot: '{"v":2}',
+          blockedReason: 'quota',
+        }),
+      ),
+      { action: 'flush', flushKey: '10:3:{"v":2}', consumeReset: true },
+    );
   });
 });
 
 function mkTickInput(overrides: Partial<TickSyncInput> = {}): TickSyncInput {
+  const snapshot = overrides.snapshot ?? '{"v":1}';
   return {
     dirty: false,
-    snapshot: '{"v":1}',
+    hasDraftOnServer: false,
+    snapshot,
     lastSnapshot: '{"v":1}',
     resetPending: false,
     blockedSnapshot: null,
     blockedReason: null,
+    activeFlushKey: null,
+    currentFlushKey: `10:3:${snapshot}`,
     ...overrides,
   };
 }
 
-describe('evaluateTickSync (外审 R1：30s tick 与卸载共用 dirty + resetPending 语义)', () => {
+describe('evaluateTickSync (外审 R1 + 二审 Claude R2 / Codex R2-R3)', () => {
   it('1. resetPending & !dirty → rebaseline 并消费 reset', () => {
     assert.deepEqual(
       evaluateTickSync(mkTickInput({ resetPending: true, dirty: false, snapshot: '{"v":2}' })),
@@ -262,9 +311,18 @@ describe('evaluateTickSync (外审 R1：30s tick 与卸载共用 dirty + resetPe
     );
   });
 
-  it('2. resetPending & dirty → 消费 reset 并继续 put，不吞未保存编辑', () => {
+  it('2. resetPending & dirty → 消费 reset 并继续 put（同时忽略过期 429 阻塞）', () => {
     assert.deepEqual(
-      evaluateTickSync(mkTickInput({ resetPending: true, dirty: true, snapshot: '{"v":1}', lastSnapshot: '{"v":1}' })),
+      evaluateTickSync(
+        mkTickInput({
+          resetPending: true,
+          dirty: true,
+          snapshot: '{"v":1}',
+          lastSnapshot: '{"v":1}',
+          blockedSnapshot: '{"v":1}',
+          blockedReason: 'quota',
+        }),
+      ),
       { action: 'put', consumeReset: true },
     );
   });
@@ -300,6 +358,94 @@ describe('evaluateTickSync (外审 R1：30s tick 与卸载共用 dirty + resetPe
       ),
       { action: 'blocked' },
     );
+  });
+
+  it('6. 干净画布且从未写过草稿（!dirty & !hasDraftOnServer）快照偏移 → rebaseline；已写过草稿 → put 覆盖旧草稿（Claude R2）', () => {
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({ dirty: false, hasDraftOnServer: false, lastSnapshot: '{"v":1}', snapshot: '{"v":2}' }),
+      ),
+      { action: 'rebaseline', snapshot: '{"v":2}', consumeReset: false },
+    );
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({ dirty: false, hasDraftOnServer: true, lastSnapshot: '{"v":1}', snapshot: '{"v":2}' }),
+      ),
+      { action: 'put', consumeReset: false },
+    );
+  });
+
+  it('7. 卸载通道已发送同快照在途 keepalive PUT → tick 跳过重复发送；若快照已变 B → tick 正常发送 B（Codex R2）', () => {
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          dirty: true,
+          lastSnapshot: '{"v":1}',
+          snapshot: '{"v":2}',
+          activeFlushKey: '10:3:{"v":2}',
+          currentFlushKey: '10:3:{"v":2}',
+        }),
+      ),
+      { action: 'no_changes' },
+    );
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          dirty: true,
+          lastSnapshot: '{"v":1}',
+          snapshot: '{"v":3}',
+          activeFlushKey: '10:3:{"v":2}',
+          currentFlushKey: '10:3:{"v":3}',
+        }),
+      ),
+      { action: 'put', consumeReset: false },
+    );
+  });
+});
+
+function mkCommitInput(overrides: Partial<DraftWriteCommitCheckInput> = {}): DraftWriteCommitCheckInput {
+  return {
+    cancelled: false,
+    paused: false,
+    capturedSeq: 2,
+    currentSeq: 2,
+    capturedCanvasId: 10,
+    currentCanvasId: 10,
+    capturedBaseVersion: 3,
+    currentBaseVersion: 3,
+    capturedResetVersion: 1,
+    currentResetVersion: 1,
+    ...overrides,
+  };
+}
+
+describe('canCommitDraftWrite (双外审 Codex R1/R2 + Claude R3：异步回包乱序与跨版本护栏)', () => {
+  it('1. 序号与上下文全部一致且未暂停/取消 → 允许提交基线与状态', () => {
+    assert.equal(canCommitDraftWrite(mkCommitInput()), true);
+  });
+
+  it('2. 响应乱序（旧请求 seq=1 晚于新请求 seq=2 返回）→ 拒绝覆盖较新基线', () => {
+    assert.equal(canCommitDraftWrite(mkCommitInput({ capturedSeq: 1, currentSeq: 2 })), false);
+  });
+
+  it('3. 主版本保存完成（baseVersion 或 resetVersion 推进）→ 延迟回包不得覆写基线或写入阻塞态', () => {
+    assert.equal(
+      canCommitDraftWrite(mkCommitInput({ capturedBaseVersion: 3, currentBaseVersion: 4 })),
+      false,
+    );
+    assert.equal(
+      canCommitDraftWrite(mkCommitInput({ capturedResetVersion: 1, currentResetVersion: 2 })),
+      false,
+    );
+  });
+
+  it('4. 切换画布 / 暂停中 / effect 已卸载 → 均拒绝提交', () => {
+    assert.equal(
+      canCommitDraftWrite(mkCommitInput({ capturedCanvasId: 10, currentCanvasId: 11 })),
+      false,
+    );
+    assert.equal(canCommitDraftWrite(mkCommitInput({ paused: true })), false);
+    assert.equal(canCommitDraftWrite(mkCommitInput({ cancelled: true })), false);
   });
 });
 

@@ -852,6 +852,7 @@ export function useMultiCanvas(
       });
       setDirty(false);
       setLastSavedAt(Date.now());
+      resetDraftAutosaveSnapshot();
       bumpLoadRevision();
     } catch (err) {
       if (canvasIdRef.current !== id) return;

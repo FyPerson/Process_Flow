@@ -208,6 +208,8 @@ function DraftSandboxInner() {
   // - 仅当 saveDraft 返回 ok=true 时才清零 hasPendingSaveRef，写入失败保持 true 确保返回登录仍拦截确认
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingSaveRef = useRef(false);
+  // 双外审 Claude R1：仅在首次编辑前跳过初始挂载，避免将来历史栈若复用初始引用时漏存“撤销回初始态”
+  const hasChangedRef = useRef(false);
 
   const flushPendingSave = useCallback((updateState = true) => {
     if (saveTimerRef.current) {
@@ -228,10 +230,12 @@ function DraftSandboxInner() {
   useEffect(() => {
     nodesRef.current = nodes;
     edgesRef.current = edges;
-    // 严格引用比对初始挂载态，避免 StrictMode 双执行 effect 触发无改动落盘
-    if (nodes === initialSnapshot.nodes && edges === initialSnapshot.edges) {
+    // 严格引用比对初始挂载态（仅首次改动前跳过），避免 StrictMode 双执行 effect 触发无改动落盘，
+    // 同时确保编辑后再撤销回初始态仍照常落盘
+    if (!hasChangedRef.current && nodes === initialSnapshot.nodes && edges === initialSnapshot.edges) {
       return;
     }
+    hasChangedRef.current = true;
     hasPendingSaveRef.current = true;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
@@ -252,19 +256,28 @@ function DraftSandboxInner() {
     };
   }, [nodes, edges, initialSnapshot]);
 
-  // 离页（关 tab / 隐藏）与组件卸载（SPA 路由切换）时同步落盘未完成的 debounce 保存
+  // 离页（关 tab / 刷新 / 隐藏）与组件卸载（SPA 路由切换）时同步落盘未完成的 debounce 保存
   // 外审 R3：visibilitychange 期间组件仍挂载，传 updateState=true 使失败降级提示立即可见；
-  // 仅 pagehide 与 unmount cleanup 传 false
+  // 二审 Codex R4 折中兜底：在现有 <BrowserRouter> 下补充 beforeunload——仅当同步落盘实际失败时拦截关页/刷新
   useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const result = flushPendingSave(false);
+      if (result && !result.ok) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
     const onPagehide = () => {
       flushPendingSave(false);
     };
     const onVisibility = () => {
       if (document.hidden) flushPendingSave(true);
     };
+    window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('pagehide', onPagehide);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('pagehide', onPagehide);
       document.removeEventListener('visibilitychange', onVisibility);
       flushPendingSave(false);
