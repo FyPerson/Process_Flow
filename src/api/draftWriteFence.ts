@@ -42,6 +42,12 @@ export function getDraftClientGen(): number {
   return nextGen;
 }
 
+// 九审 Codex R2 + Claude R1：浏览器环境下模块加载时即固定本页 clientGen，
+// 避免旧标签页延迟到首次 PUT/DELETE 才惰性分配而反超期间他页已写入的代次
+if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+  getDraftClientGen();
+}
+
 /** 仅在用户产生新编辑意图（快照变化解除 stale 阻塞）后显式提升本页代次至严格高于服务端已知水位 */
 export function promoteDraftClientGen(minGenExclusive = 0): number {
   const current = cachedClientGen ?? 0;

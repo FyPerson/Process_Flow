@@ -15,6 +15,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildPutDraftPayloadString, putDraft, type ApiError } from '../api/canvases';
 import {
+  getDraftClientGen,
   nextDraftWriteStamp,
   peekNextDraftWriteStamp,
   promoteDraftClientGen,
@@ -370,6 +371,11 @@ export function canonicalizeProject(project: MultiCanvasProject): string {
 export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAutosaveReturn {
   const { canvasId, baseVersion, project, dirty = false, enabled, onLegacyLocalStorageDetected } = options;
 
+  // 九审 Codex R2：进入编辑页时确保本页 clientGen 已固定，避免延迟到首次写入才惰性分配
+  useEffect(() => {
+    getDraftClientGen();
+  }, []);
+
   const [status, setStatus] = useState<DraftStatus>('idle');
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
 
@@ -466,7 +472,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
-      pendingWatermarkFloorRef.current = 0;
+      // 九审 Claude R3：不在此处清零 pendingWatermarkFloorRef，避免先前 stale 冲突后保存主版本、紧接着的首次新编辑再撞一次 stale
       // 四审 Claude R2：主版本保存/重置后一并收敛 saving / failed / too_large / quota 为 no_changes
       setStatus((prev) =>
         prev === 'saving' || prev === 'failed' || prev === 'too_large' || prev === 'quota'
@@ -593,6 +599,10 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       }
 
       // snapshot 变化或 reset 消费 → 清旧阻塞与被取代的旧卸载去重记录；
+      // 九审 Codex R3：记录本次新写是否取代了内容不同且结果未知的在途写入（用于 413/429 时失效不再可信的旧基线）
+      const supersededDifferentInflight =
+        latestInflightWriteRef.current !== null &&
+        latestInflightWriteRef.current.key !== currentFlushKey;
       // 若先前发生过跨页 stale 冲突且当前已是用户的新编辑，此时再提升 clientGen 并写入新内容（七审 Codex R2）
       if (pendingWatermarkFloorRef.current > 0) {
         promoteDraftClientGen(pendingWatermarkFloorRef.current);
@@ -716,10 +726,18 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         if (apiErr?.status === 413) {
           blockedSnapshotRef.current = snapshot;
           blockedReasonRef.current = 'too_large';
+          if (supersededDifferentInflight) {
+            lastSnapshotRef.current = null;
+            hasDraftOnServerRef.current = true;
+          }
           setStatus('too_large');
         } else if (apiErr?.status === 429) {
           blockedSnapshotRef.current = snapshot;
           blockedReasonRef.current = 'quota';
+          if (supersededDifferentInflight) {
+            lastSnapshotRef.current = null;
+            hasDraftOnServerRef.current = true;
+          }
           setStatus('quota');
         } else {
           // 四审 Codex R2 + Claude R1：普通网络错误可能“已落库但丢响应”，
@@ -825,6 +843,9 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         hasDraftOnServerRef.current = false;
       }
       // 确认在 keepalive 容量内后再取消被取代的在途普通 tick；若用户已产生新编辑则先消费挂起的水位下界
+      const supersededDifferentInflight =
+        latestInflightWriteRef.current !== null &&
+        latestInflightWriteRef.current.key !== decision.flushKey;
       if (pendingWatermarkFloorRef.current > 0) {
         promoteDraftClientGen(pendingWatermarkFloorRef.current);
         pendingWatermarkFloorRef.current = 0;
@@ -918,10 +939,18 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             if (apiErr?.status === 413) {
               blockedSnapshotRef.current = snapshot;
               blockedReasonRef.current = 'too_large';
+              if (supersededDifferentInflight) {
+                lastSnapshotRef.current = null;
+                hasDraftOnServerRef.current = true;
+              }
               setStatus('too_large');
             } else if (apiErr?.status === 429) {
               blockedSnapshotRef.current = snapshot;
               blockedReasonRef.current = 'quota';
+              if (supersededDifferentInflight) {
+                lastSnapshotRef.current = null;
+                hasDraftOnServerRef.current = true;
+              }
               setStatus('quota');
             } else {
               // 四审 Codex R2 + Claude R1/R2：卸载普通网络失败后服务端状态未知，

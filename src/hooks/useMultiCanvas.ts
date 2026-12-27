@@ -951,7 +951,7 @@ export function useMultiCanvas(
           bumpLoadRevision();
           setDirty(false);
           try {
-            await apiDeleteDraft(capturedCanvasId, deleteDraftStamp);
+            await apiDeleteDraft(capturedCanvasId, deleteDraftStamp, { matchOwnGen: true });
           } catch (delErr) {
             console.warn('[draft] delete after merged save failed', delErr);
           }
@@ -985,7 +985,7 @@ export function useMultiCanvas(
       // 阶段 4 P4E + P4 三审 #3-a：主版本保存成功 → 清掉自己的草稿
       // 必须 await 让 DELETE 完成后再 reset+resume，否则旧 PUT 仍可能晚到把已删草稿复活
       try {
-        await apiDeleteDraft(capturedCanvasId, deleteDraftStamp);
+        await apiDeleteDraft(capturedCanvasId, deleteDraftStamp, { matchOwnGen: true });
       } catch (delErr) {
         console.warn('[draft] delete after main save failed', delErr);
       }

@@ -211,12 +211,15 @@ export function putDraft(input: {
   };
 }
 
-/** 删草稿（幂等；同事务校验并持久化推进防复活水位，过期 DELETE 禁删并返回 staleIgnored + currentWatermark） */
+/** 删草稿（幂等；同事务校验并持久化推进防复活水位；
+ *  九审 Codex R1 + Claude R1：支持 matchOwnGen=true（主版本保存清理），
+ *  若当前草稿由不同 clientGen 写入（即便其代次更低），不误删他页草稿并返回 staleIgnored + currentWatermark） */
 export function deleteDraft(input: {
   userId: number;
   canvasId: number;
   clientGen?: number;
   clientSeq?: number;
+  matchOwnGen?: boolean;
   now?: number;
 }): DeleteDraftResult {
   const db = getDb();
@@ -238,6 +241,15 @@ export function deleteDraft(input: {
         };
       }
       if (isWatermarkStale(incomingWm, prev)) {
+        return {
+          ok: true as const,
+          staleIgnored: true as const,
+          currentWatermark: prev,
+        };
+      }
+      // 九审 Codex R1 + Claude R1：主保存后清理草稿时，若当前水位/草稿属于另一标签页（prev.clientGen !== incomingWm.clientGen），
+      // 即便本页代次更高也不得误删他页草稿，也不推进水位覆盖他页所有权
+      if (input.matchOwnGen && prev.clientGen !== incomingWm.clientGen) {
         return {
           ok: true as const,
           staleIgnored: true as const,

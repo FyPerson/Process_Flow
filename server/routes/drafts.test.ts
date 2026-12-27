@@ -726,7 +726,7 @@ describe('P4B drafts 路由契约', () => {
       diskDb2 = new Database(dbFile);
       setDbForTesting(diskDb2);
 
-      // 重启后过期 PUT 与无标记 PUT 均仍被拦截，草稿保持不变
+      // 重启后过期 PUT、无标记 PUT、过期 DELETE、无标记 DELETE 均被拦截，草稿保持不变（九审 Codex R4）
       const stalePut = await fetch(`${baseUrl}/api/canvases/601/draft`, {
         method: 'PUT',
         headers: jsonHeader(ALICE),
@@ -742,15 +742,105 @@ describe('P4B drafts 路由契约', () => {
       });
       assert.equal(untaggedPut.status, 409);
 
+      const staleDel = await fetch(`${baseUrl}/api/canvases/601/draft?clientGen=700&clientSeq=9`, {
+        method: 'DELETE',
+        headers: authHeader(ALICE),
+      });
+      assert.equal(staleDel.status, 200);
+      assert.equal(((await staleDel.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+
+      const untaggedDel = await fetch(`${baseUrl}/api/canvases/601/draft`, {
+        method: 'DELETE',
+        headers: authHeader(ALICE),
+      });
+      assert.equal(untaggedDel.status, 409);
+
       const getAfter = await fetch(`${baseUrl}/api/canvases/601/draft`, {
         headers: authHeader(ALICE),
       });
       assert.equal(((await getAfter.json()) as { draft: { data: string } }).draft.data, newerData);
+
+      // 合法 DELETE 推进水位至 (800,3) 并再次模拟重启 → 旧 PUT (800,2) 依然无法复活已删草稿
+      const validDel = await fetch(`${baseUrl}/api/canvases/601/draft?clientGen=800&clientSeq=3`, {
+        method: 'DELETE',
+        headers: authHeader(ALICE),
+      });
+      assert.equal(validDel.status, 200);
+      diskDb2.close();
+      diskDb2 = new Database(dbFile);
+      setDbForTesting(diskDb2);
+
+      const resurrectPut = await fetch(`${baseUrl}/api/canvases/601/draft`, {
+        method: 'PUT',
+        headers: jsonHeader(ALICE),
+        body: JSON.stringify({ data: newerData, baseVersion: 1, clientGen: 800, clientSeq: 2 }),
+      });
+      assert.equal(resurrectPut.status, 200);
+      assert.equal(((await resurrectPut.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+
+      const getAfterRestartDel = await fetch(`${baseUrl}/api/canvases/601/draft`, {
+        headers: authHeader(ALICE),
+      });
+      assert.equal(getAfterRestartDel.status, 404);
     } finally {
       setDbForTesting(prevDb);
       if (diskDb1) diskDb1.close();
       if (diskDb2) diskDb2.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('26. 条件删除 matchOwnGen=1：高代次页 A(gen=200) 保存清理时，绝不误删低代次页 B(gen=100) 刚写入的草稿（九审 Codex R1 + Claude R1）', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'match-own-gen');
+    const dataB = JSON.stringify({ from: 'tab-B-gen-100' });
+    const dataA = JSON.stringify({ from: 'tab-A-gen-200' });
+
+    // 低代次页 B (gen=100, seq=2) 先成功写入草稿
+    const putB = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataB, baseVersion: 1, clientGen: 100, clientSeq: 2 }),
+    });
+    assert.equal(putB.status, 200);
+
+    // 高代次页 A (gen=200, seq=1) 主保存后发出 matchOwnGen=1 清理 → 发现草稿属 gen=100，返回 staleIgnored 且保留 B 草稿
+    const delA = await fetch(`${baseUrl}/api/canvases/${cid}/draft?clientGen=200&clientSeq=1&matchOwnGen=1`, {
+      method: 'DELETE',
+      headers: authHeader(ALICE),
+    });
+    assert.equal(delA.status, 200);
+    const delABody = (await delA.json()) as {
+      ok: boolean;
+      staleIgnored?: boolean;
+      currentWatermark?: { clientGen: number; clientSeq: number };
+    };
+    assert.equal(delABody.staleIgnored, true);
+    assert.deepEqual(delABody.currentWatermark, { clientGen: 100, clientSeq: 2 });
+
+    const getAfterA = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      headers: authHeader(ALICE),
+    });
+    assert.equal(getAfterA.status, 200);
+    assert.equal(((await getAfterA.json()) as { draft: { data: string } }).draft.data, dataB);
+
+    // 当 A 自己写入草稿 (200,2) 后再保存清理 (200,3, matchOwnGen=1) → 正常删除 A 自己的草稿且防止旧 (200,2) 复活
+    const putA = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataA, baseVersion: 1, clientGen: 200, clientSeq: 2 }),
+    });
+    assert.equal(putA.status, 200);
+
+    const delOwnA = await fetch(`${baseUrl}/api/canvases/${cid}/draft?clientGen=200&clientSeq=3&matchOwnGen=1`, {
+      method: 'DELETE',
+      headers: authHeader(ALICE),
+    });
+    assert.equal(delOwnA.status, 200);
+    assert.equal(((await delOwnA.json()) as { staleIgnored?: boolean }).staleIgnored, undefined);
+
+    const getFinal = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      headers: authHeader(ALICE),
+    });
+    assert.equal(getFinal.status, 404);
   });
 });

@@ -169,8 +169,10 @@ draftsRouter.delete(
       clientSeq = parsedSeq;
     }
 
+    const matchOwnGen = req.query.matchOwnGen === '1' || req.query.matchOwnGen === 'true';
+
     const user = req.user!;
-    const result = deleteDraft({ userId: user.id, canvasId: cid, clientGen, clientSeq });
+    const result = deleteDraft({ userId: user.id, canvasId: cid, clientGen, clientSeq, matchOwnGen });
     if (!result.ok) {
       res.status(result.status!).json({
         error: result.error,

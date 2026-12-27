@@ -831,6 +831,14 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       );
       assert.equal(res.deleted, false);
       assert.equal(res.staleIgnored, true);
+
+      // 九审 Claude R4：传入预捕获写戳与 matchOwnGen=true 时，URL 精确透传预捕获写戳与条件删除参数
+      await apiDeleteDraft(42, { clientGen: 12345, clientSeq: 7 }, { matchOwnGen: true });
+      assert.equal(calls.length, 2);
+      assert.ok(
+        calls[1].includes('clientGen=12345&clientSeq=7&matchOwnGen=1'),
+        `expected preCapturedStamp + matchOwnGen=1 in URL, got ${calls[1]}`,
+      );
     } finally {
       globalThis.fetch = prevFetch;
       if (prevStorage === undefined) {
