@@ -160,15 +160,6 @@ export function BusinessFlowVisualization() {
     onRestore: handleRestoreDraft,
   });
 
-  // 阶段 4 P4D：草稿 30s auto-save（与主版本 PUT canvases 双轨）
-  const { status: draftStatus, lastSavedAt: draftSavedAt } = useDraftAutosave({
-    canvasId: canvasIdFromUrl,
-    baseVersion: serverVersion,
-    project: project ?? null,
-    enabled: user !== null && canvasIdFromUrl !== null,
-    onLegacyLocalStorageDetected: markLegacyDraft,
-  });
-
   // P3D-2 step 2：单一口径的"画布可写"判定
   // 替代之前散乱的 useAuth().readOnly = (status==='guest')。
   // canWriteCanvas 矩阵覆盖 user + canvasMeta 全部分支（详见 src/auth/canWriteCanvas.ts）：
@@ -209,6 +200,21 @@ export function BusinessFlowVisualization() {
   const canvasWritable = baseCanvasWritable && !isPublicAndUnacked;
   // readOnly 保留作为派生量供下游使用，与 P3D-2 之前的 prop 形态兼容
   const readOnly = !canvasWritable;
+
+  // 阶段 4 P4D + 债务 #44 修复：草稿 30s auto-save（仅在画布加载完毕且可写、canvasId 已对齐时启用）
+  const { status: draftStatus, lastSavedAt: draftSavedAt } = useDraftAutosave({
+    canvasId,
+    baseVersion: serverVersion,
+    project: project ?? null,
+    dirty,
+    enabled:
+      user !== null &&
+      canvasId !== null &&
+      canvasId === canvasIdFromUrl &&
+      !isProjectLoading &&
+      canvasWritable,
+    onLegacyLocalStorageDetected: markLegacyDraft,
+  });
 
   // P3E-2/3：批注数据层（hook 内部按 canvasId/userId/readReady 派生 stable key）
   // readReady 必填（codex 04-二审 medium 3）：caller 在 canvasMetaState.kind === 'server' 时才传 true

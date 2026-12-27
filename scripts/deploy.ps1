@@ -133,12 +133,27 @@ if (-not $reallyRestarted) {
 Write-Host "  ✓ 进程真重启（uptime $uptimeNum$uptimeUnit < 1m）" -ForegroundColor Green
 
 # 5. health 探活（mode 必须 == 'production'，dbWritable 必须 == true）
+# PM2 重启后端口刚绑定时偶发瞬时连接重置，增加最多 3 次短重试（间隔 2 秒）
 Write-Host ""
 Write-Host "[5/5] /api/health 探活..." -ForegroundColor Yellow
-try {
-    $health = Invoke-RestMethod -Uri 'http://172.16.0.138:3001/api/health' -TimeoutSec 10
-} catch {
-    Write-Host "  ✗ health 探活失败: $_" -ForegroundColor Red
+$health = $null
+$healthLastErr = $null
+$maxHealthAttempts = 3
+for ($attempt = 1; $attempt -le $maxHealthAttempts; $attempt++) {
+    try {
+        $health = Invoke-RestMethod -Uri 'http://172.16.0.138:3001/api/health' -TimeoutSec 10
+        $healthLastErr = $null
+        break
+    } catch {
+        $healthLastErr = $_
+        if ($attempt -lt $maxHealthAttempts) {
+            Write-Host "  ⚠ 第 $attempt/$maxHealthAttempts 次探活暂未就绪，2 秒后重试: $_" -ForegroundColor Yellow
+            Start-Sleep -Seconds 2
+        }
+    }
+}
+if ($healthLastErr -or -not $health) {
+    Write-Host "  ✗ health 探活失败（已重试 $maxHealthAttempts 次）: $healthLastErr" -ForegroundColor Red
     exit 1
 }
 if (-not $health.ok) {

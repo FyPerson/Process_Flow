@@ -125,6 +125,7 @@ export function LoginPage() {
           type="button"
           onClick={() => navigate('/draft')}
           style={{ ...secondaryBtnStyle, marginTop: 8 }}
+          aria-label="我来画需求（无需登录，仅本地保存）"
           title="无账号也能画流程图，仅本地保存"
         >
           📝 我来画需求（无需登录）

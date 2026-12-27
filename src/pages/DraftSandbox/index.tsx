@@ -42,11 +42,6 @@ import { useDraftHistory } from './useDraftHistory';
 
 const CAPACITY_WARNING_THRESHOLD = 100;
 
-// 首屏读 localStorage 一次（mount 前同步执行，避免空画布闪烁后再恢复）
-const INITIAL = loadDraft();
-const INITIAL_NODES: Node<DraftNodeData>[] = INITIAL?.nodes ?? [];
-const INITIAL_EDGES: Edge[] = INITIAL?.edges ?? [];
-
 const nodeTypes = {
   start: DraftNode,
   step: DraftNode,
@@ -98,8 +93,12 @@ const NODE_TYPE_TOOLBAR: { type: DraftNodeType; icon: string; text: string }[] =
 function DraftSandboxInner() {
   const navigate = useNavigate();
   const { screenToFlowPosition, fitView } = useReactFlow();
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node<DraftNodeData>>(INITIAL_NODES);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(INITIAL_EDGES);
+  // 每次进入 /draft 懒读一次最新 localStorage（避免 SPA 返回登录再重入时读到旧模块缓存）
+  const [initialDraft] = useState(() => loadDraft());
+  const initialNodes = initialDraft?.nodes ?? [];
+  const initialEdges = initialDraft?.edges ?? [];
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node<DraftNodeData>>(initialNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialEdges);
   const [exporting, setExporting] = useState(false);
   // D-8 M3：localStorage 写入失败时的降级提示状态
   // null = 正常 / 'quota_exceeded' = 配额满 / 'storage_disabled' = 隐身/禁用 / 'unknown' = 其他
@@ -116,7 +115,7 @@ function DraftSandboxInner() {
   //   - 边 add（onConnect）/ 边删（onEdgesChange remove）/ 边 label 改 → 推
   // 但在 React Flow 函数式 setState 之后立即读 nodes/edges 闭包会拿旧值，
   // 用 ref 持续追当前值，pushSnapshot 时读 ref
-  const history = useDraftHistory(INITIAL_NODES, INITIAL_EDGES);
+  const history = useDraftHistory(initialNodes, initialEdges);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   useEffect(() => {
@@ -199,21 +198,77 @@ function DraftSandboxInner() {
   }, [exporting, nodes.length, fitView]);
 
   // localStorage 持久化：nodes/edges 变化 → debounce 500ms 写入
-  // 方案 §3.3：避免拖动节点时频繁写 localStorage
-  // 用 ref 持有 timer，组件卸载时 clear，避免 unmount 后还在写
-  const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
+  // 债务 #41：返回登录 / 切走路由 / 关闭标签前主动 flush 待落盘改动，不丢最后 500ms 编辑
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasMountedSaveRef = useRef(false);
+  const hasPendingSaveRef = useRef(false);
+
+  const flushPendingSave = useCallback((updateState = true) => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!hasPendingSaveRef.current) return null;
+    hasPendingSaveRef.current = false;
+    const result = saveDraft(nodesRef.current, edgesRef.current);
+    if (updateState) {
+      setStorageError(result.ok ? null : result.reason);
+    }
+    return result;
+  }, []);
+
   useEffect(() => {
+    nodesRef.current = nodes;
+    edgesRef.current = edges;
+    if (!hasMountedSaveRef.current) {
+      hasMountedSaveRef.current = true;
+      return;
+    }
+    hasPendingSaveRef.current = true;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      const result = saveDraft(nodes, edges);
+      saveTimerRef.current = null;
+      hasPendingSaveRef.current = false;
+      const result = saveDraft(nodesRef.current, edgesRef.current);
       // D-8 M3：写入失败 → setStorageError 触发顶栏黄字降级提示
       // 成功后清掉 error（之前失败可能恢复，例如 quota 释放或浏览器恢复访问）
       setStorageError(result.ok ? null : result.reason);
     }, 500);
     return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
     };
   }, [nodes, edges]);
+
+  // 离页（关 tab / 隐藏）与组件卸载（SPA 路由切换）时同步落盘未完成的 debounce 保存
+  useEffect(() => {
+    const onPagehide = () => {
+      flushPendingSave(false);
+    };
+    const onVisibility = () => {
+      if (document.hidden) flushPendingSave(false);
+    };
+    window.addEventListener('pagehide', onPagehide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', onPagehide);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushPendingSave(false);
+    };
+  }, [flushPendingSave]);
+
+  const handleBackToLogin = useCallback(() => {
+    const result = flushPendingSave(true);
+    if (result && !result.ok) {
+      const ok = window.confirm(
+        '本地草稿未能保存（存储已满或被浏览器禁用），返回登录页可能丢失刚刚的改动。确定离开吗？',
+      );
+      if (!ok) return;
+    }
+    navigate('/');
+  }, [flushPendingSave, navigate]);
 
   const onConnect = useCallback(
     (params: Connection) => {
@@ -395,6 +450,7 @@ function DraftSandboxInner() {
             type="button"
             onClick={handleExport}
             disabled={exporting}
+            aria-label={exporting ? '正在生成图片' : '导出 PNG 图片'}
             style={{
               padding: '6px 12px',
               background: exporting ? '#1e40af55' : '#2563eb',
@@ -411,7 +467,8 @@ function DraftSandboxInner() {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/')}
+            onClick={handleBackToLogin}
+            aria-label="返回登录页"
             style={{
               padding: '6px 12px',
               background: 'transparent',
@@ -459,6 +516,7 @@ function DraftSandboxInner() {
               key={type}
               type="button"
               onClick={() => handleAddNode(type)}
+              aria-label={`添加${text}节点`}
               style={{
                 display: 'flex',
                 flexDirection: 'column',

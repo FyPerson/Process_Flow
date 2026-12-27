@@ -12,7 +12,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalizeProject } from './useDraftAutosave';
+import { canonicalizeProject, evaluateUnloadFlush, type UnloadFlushInput } from './useDraftAutosave';
+import { deepEqualStorageNodes } from './useMultiCanvas';
 import type { MultiCanvasProject } from '../types/flow';
 
 type FlowNode = MultiCanvasProject['sheets'][number]['nodes'][number];
@@ -106,5 +107,177 @@ describe('canonicalizeProject (P4D 判断点 1)', () => {
     assert.equal(out.activeSheetId, 's2');
     assert.equal(out.sheets[0].id, 's1', 'sheets sorted by id ASC');
     assert.equal(out.sheets[1].id, 's2');
+  });
+});
+
+function mkUnloadInput(overrides: Partial<UnloadFlushInput> = {}): UnloadFlushInput {
+  return {
+    paused: false,
+    inflight: false,
+    hasProject: true,
+    canvasId: 10,
+    baseVersion: 3,
+    dirty: false,
+    snapshot: '{"sheets":[]}',
+    lastSnapshot: '{"sheets":[]}',
+    resetPending: false,
+    lastFlushedKey: null,
+    bytes: 128,
+    maxBytes: 60 * 1024,
+    ...overrides,
+  };
+}
+
+describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发去重)', () => {
+  it('1. 暂停 / 在途 / 缺上下文 → skip', () => {
+    assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ paused: true, dirty: true, lastSnapshot: null })), { action: 'skip' });
+    assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ inflight: true, dirty: true, lastSnapshot: null })), { action: 'skip' });
+    assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ hasProject: false, dirty: true })), { action: 'skip' });
+    assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ canvasId: null, dirty: true })), { action: 'skip' });
+    assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ baseVersion: null, dirty: true })), { action: 'skip' });
+  });
+
+  it('2. 加载后前 30s 无编辑离页（lastSnapshot=null & dirty=false）→ 仅 rebaseline 不发 PUT', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({ lastSnapshot: null, dirty: false, snapshot: '{"v":1}' }),
+    );
+    assert.deepEqual(res, { action: 'rebaseline', snapshot: '{"v":1}' });
+  });
+
+  it('3. 加载后前 30s 有真实编辑立即离页（lastSnapshot=null & dirty=true）→ flush 保底', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({ lastSnapshot: null, dirty: true, snapshot: '{"v":2}' }),
+    );
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":2}' });
+  });
+
+  it('4. 内容与基线一致 → skip', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({ lastSnapshot: '{"v":1}', snapshot: '{"v":1}', dirty: false }),
+    );
+    assert.deepEqual(res, { action: 'skip' });
+  });
+
+  it('5. 主版本保存后触发 resetPending 且无新编辑 → rebaseline，防止复活已删草稿', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":2}',
+        resetPending: true,
+        dirty: false,
+      }),
+    );
+    assert.deepEqual(res, { action: 'rebaseline', snapshot: '{"v":2}' });
+  });
+
+  it('6. 主版本保存后用户又立即作了新编辑（resetPending & dirty=true）→ flush 保留新编辑', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":3}',
+        resetPending: true,
+        dirty: true,
+      }),
+    );
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":3}' });
+  });
+
+  it('7. visibilitychange + pagehide 同一次离页连续触发 → 相同 flushKey 去重只发一次', () => {
+    const first = evaluateUnloadFlush(
+      mkUnloadInput({ lastSnapshot: '{"v":1}', snapshot: '{"v":2}', dirty: true, lastFlushedKey: null }),
+    );
+    assert.equal(first.action, 'flush');
+    const second = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":2}',
+        dirty: true,
+        lastFlushedKey: first.action === 'flush' ? first.flushKey : null,
+      }),
+    );
+    assert.deepEqual(second, { action: 'skip' });
+  });
+
+  it('8. 用户切回页面再次编辑后离页 → 新 snapshot 生成不同 flushKey，正常再次 flush', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":4}',
+        dirty: true,
+        lastFlushedKey: '10:3:{"v":2}',
+      }),
+    );
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":4}' });
+  });
+
+  it('9. 超出 keepalive 60KB 限额 → too_large', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":2}',
+        dirty: true,
+        bytes: 61 * 1024,
+        maxBytes: 60 * 1024,
+      }),
+    );
+    assert.deepEqual(res, { action: 'too_large' });
+  });
+});
+
+describe('deepEqualStorageNodes (债务 #44 根因：冗余镜像尺寸 style 不触发假 dirty)', () => {
+  it('1. 仅多出与 node.size 一致的 style.width/height → 判定相等（不假 dirty）', () => {
+    const serverNode = {
+      id: 'n1',
+      name: '需求评审',
+      type: 'process',
+      position: { x: 120, y: 140 },
+      size: { width: 150, height: 64 },
+      expandable: true,
+      creator_id: 1,
+      created_at: 1000,
+    };
+    const roundtripNode = {
+      id: 'n1',
+      name: '需求评审',
+      type: 'process',
+      position: { x: 120, y: 140 },
+      size: { width: 150, height: 64 },
+      style: { width: 150, height: 64 },
+      expandable: true,
+    };
+    assert.equal(deepEqualStorageNodes([serverNode], [roundtripNode]), true);
+  });
+
+  it('2. 真实缩放改变 node.size.width → 判定不等（正常触发 dirty）', () => {
+    const before = {
+      id: 'n1',
+      name: '需求评审',
+      type: 'process',
+      position: { x: 120, y: 140 },
+      size: { width: 150, height: 64 },
+      expandable: true,
+    };
+    const resized = {
+      ...before,
+      size: { width: 220, height: 64 },
+      style: { width: 220, height: 64 },
+    };
+    assert.equal(deepEqualStorageNodes([before], [resized]), false);
+  });
+
+  it('3. 真实样式变化（如 style.backgroundColor）→ 判定不等（正常触发 dirty）', () => {
+    const before = {
+      id: 'n1',
+      name: '需求评审',
+      type: 'process',
+      position: { x: 120, y: 140 },
+      size: { width: 150, height: 64 },
+      expandable: true,
+    };
+    const styled = {
+      ...before,
+      style: { width: 150, height: 64, backgroundColor: '#fef3c7' },
+    };
+    assert.equal(deepEqualStorageNodes([before], [styled]), false);
   });
 });

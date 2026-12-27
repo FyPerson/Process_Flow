@@ -251,11 +251,31 @@ function stripServerOwnedMeta(node: unknown): unknown {
     if ((SERVER_OWNED_META_KEYS as readonly string[]).includes(key)) continue;
     out[key] = o[key];
   }
+  // 债务 #44 根因修复：storageNodeToFlowNode（#35 修法）会把 node.size.width/height 注入 React Flow style，
+  // 导致服务端原节点无 style 时，首次测量回传出现仅镜像 size 的 style: { width, height } 引发假 dirty。
+  // 比较时剥离与 node.size 数值一致的冗余 style.width/height（真正缩放节点会改 node.size，仍正常判脏）。
+  const size = out.size as { width?: unknown; height?: unknown } | undefined;
+  const style = out.style as Record<string, unknown> | undefined;
+  if (style && typeof style === 'object' && !Array.isArray(style)) {
+    const cleanStyle: Record<string, unknown> = {};
+    for (const sk of Object.keys(style)) {
+      const sv = style[sk];
+      if (sv === undefined) continue;
+      if (sk === 'width' && size && sv === size.width) continue;
+      if (sk === 'height' && size && sv === size.height) continue;
+      cleanStyle[sk] = sv;
+    }
+    if (Object.keys(cleanStyle).length > 0) {
+      out.style = cleanStyle;
+    } else {
+      delete out.style;
+    }
+  }
   return out;
 }
 
-/** 节点数组 dirty 比较 —— strip 服务端独占 meta 后再 deepEqual */
-function deepEqualStorageNodes(a: unknown, b: unknown): boolean {
+/** 节点数组 dirty 比较 —— strip 服务端独占 meta 及冗余镜像尺寸 style 后再 deepEqual */
+export function deepEqualStorageNodes(a: unknown, b: unknown): boolean {
   if (!Array.isArray(a) || !Array.isArray(b)) return deepEqualStorage(a, b);
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -1063,6 +1083,7 @@ export function useMultiCanvas(
       setConflict(null);
       setAutoSaveDisabled(false);
       setLastSavedAt(Date.now());
+      resetDraftAutosaveSnapshot();
       bumpLoadRevision();
     } catch (err) {
       if (canvasIdRef.current !== capturedCanvasId) return;

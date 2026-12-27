@@ -65,10 +65,74 @@ export interface UseDraftAutosaveOptions {
   baseVersion: number | null;
   /** 当前 project；本 hook 不修改它，只读取 + canonical stringify */
   project: MultiCanvasProject | null;
-  /** 启用开关；游客 / readOnly / 无 user 时禁用 */
+  /** 当前画布是否有未保存编辑（债务 #44：用于区分未编辑基线与首 30s 真实编辑）*/
+  dirty?: boolean;
+  /** 启用开关；游客 / readOnly / 加载中 / 无 user 时禁用 */
   enabled: boolean;
   /** 一次性迁移检测命中（旧 localStorage 'saved-flow-data' 存在）— 由 caller 弹恢复弹窗 */
   onLegacyLocalStorageDetected?: (data: string) => void;
+}
+
+export interface UnloadFlushInput {
+  paused: boolean;
+  inflight: boolean;
+  hasProject: boolean;
+  canvasId: number | null;
+  baseVersion: number | null;
+  dirty: boolean;
+  snapshot: string;
+  lastSnapshot: string | null;
+  resetPending: boolean;
+  lastFlushedKey: string | null;
+  bytes: number;
+  maxBytes: number;
+}
+
+export type UnloadFlushDecision =
+  | { action: 'skip' }
+  | { action: 'rebaseline'; snapshot: string }
+  | { action: 'too_large' }
+  | { action: 'flush'; flushKey: string };
+
+/**
+ * 卸载兜底纯判定函数（债务 #44：无编辑离页不发草稿 + visibilitychange/pagehide 去重 + 保存后不复活已删草稿）
+ */
+export function evaluateUnloadFlush(input: UnloadFlushInput): UnloadFlushDecision {
+  if (
+    input.paused ||
+    input.inflight ||
+    !input.hasProject ||
+    input.canvasId === null ||
+    input.baseVersion === null
+  ) {
+    return { action: 'skip' };
+  }
+
+  // 主版本保存/重载后触发过 reset，若无新编辑则同步重抓基线，避免把已删除草稿复活
+  if (input.resetPending && !input.dirty) {
+    return { action: 'rebaseline', snapshot: input.snapshot };
+  }
+
+  // 尚未抓过基线（例如加载后前 30s 内离页）：无编辑时仅建基线绝不发 PUT；有真实编辑则放行保底
+  if (input.lastSnapshot === null && !input.dirty) {
+    return { action: 'rebaseline', snapshot: input.snapshot };
+  }
+
+  if (input.lastSnapshot !== null && input.snapshot === input.lastSnapshot) {
+    return { action: 'skip' };
+  }
+
+  // visibilitychange(hidden) 与 pagehide 往往在同一离页动作中连续触发：相同内容只发一次
+  const flushKey = `${input.canvasId}:${input.baseVersion}:${input.snapshot}`;
+  if (input.lastFlushedKey === flushKey) {
+    return { action: 'skip' };
+  }
+
+  if (input.bytes > input.maxBytes) {
+    return { action: 'too_large' };
+  }
+
+  return { action: 'flush', flushKey };
 }
 
 export interface UseDraftAutosaveReturn {
@@ -98,22 +162,25 @@ export function canonicalizeProject(project: MultiCanvasProject): string {
 }
 
 export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAutosaveReturn {
-  const { canvasId, baseVersion, project, enabled, onLegacyLocalStorageDetected } = options;
+  const { canvasId, baseVersion, project, dirty = false, enabled, onLegacyLocalStorageDetected } = options;
 
   const [status, setStatus] = useState<DraftStatus>('idle');
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
 
-  // 上次成功 PUT 时的 canonical 字符串（用于 diff）
+  // 上次成功 PUT 或刚加载时的 canonical 字符串（用于 diff）
   const lastSnapshotRef = useRef<string | null>(null);
   const inflightRef = useRef(false);
-  // ref-stable inputs（codex P4 二审 #1）：tick 从 ref 读 project/baseVersion/canvasId，
+  // 债务 #44：记录最近一次卸载兜底已发出的内容键，防 visibilitychange + pagehide 同一次离页双发
+  const lastFlushedUnloadKeyRef = useRef<string | null>(null);
+  // ref-stable inputs（codex P4 二审 #1）：tick 从 ref 读 project/baseVersion/canvasId/dirty，
   // 避免 project 变化重启 interval 导致"最后一次编辑后 30s 才 PUT"
   const projectRef = useRef(project);
   const baseVersionRef = useRef(baseVersion);
   const canvasIdRef = useRef(canvasId);
+  const dirtyRef = useRef(dirty);
   // codex P4 二审 #5：canvasId 变化时重置 lastSnapshotRef 不依赖组件 unmount
   const lastCanvasIdRef = useRef<number | null>(canvasId);
-  // 监听主版本保存触发的 snapshot 重置（resetDraftAutosaveSnapshot 调用后下一轮 tick 重抓基线）
+  // 监听主版本保存触发的 snapshot 重置（resetDraftAutosaveSnapshot 调用后重抓基线）
   const lastSeenResetVersionRef = useRef<number>(moduleScopedSnapshotResetVersion.current);
   // codex P4 二审 #2：413/429 后阻塞同 snapshot 重试，等 snapshot 变化清阻塞
   const blockedSnapshotRef = useRef<string | null>(null);
@@ -127,6 +194,23 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
   useEffect(() => {
     canvasIdRef.current = canvasId;
   }, [canvasId]);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+
+  // ---- 债务 #44：画布干净加载完成或主版本刚保存完毕时立即抓拍基线（不等首个 30s tick）----
+  useEffect(() => {
+    if (!enabled || canvasId === null || project === null || baseVersion === null) return;
+    const resetPending =
+      lastSeenResetVersionRef.current !== moduleScopedSnapshotResetVersion.current;
+    if (!dirty && (lastSnapshotRef.current === null || resetPending)) {
+      lastSnapshotRef.current = canonicalizeProject(project);
+      lastSeenResetVersionRef.current = moduleScopedSnapshotResetVersion.current;
+      lastFlushedUnloadKeyRef.current = null;
+      blockedSnapshotRef.current = null;
+      blockedReasonRef.current = null;
+    }
+  }, [enabled, canvasId, project, baseVersion, dirty]);
 
   // ---- 一次性 localStorage 迁移检测（判断点 3 codex 补充）----
   // 用 ref 保证只触发一次，避免 enabled 切换时多次回调
@@ -152,6 +236,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     if (lastCanvasIdRef.current !== canvasId) {
       lastCanvasIdRef.current = canvasId;
       lastSnapshotRef.current = null;
+      lastFlushedUnloadKeyRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
     }
@@ -162,6 +247,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     if (!enabled) {
       setStatus('idle');
       lastSnapshotRef.current = null;
+      lastFlushedUnloadKeyRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
       return;
@@ -234,6 +320,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           return;
         }
         lastSnapshotRef.current = snapshot;
+        lastFlushedUnloadKeyRef.current = null;
         setLastSavedAt(Date.now());
         setStatus('saved');
       } catch (err) {
@@ -258,20 +345,41 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
 
     const timer = setInterval(tick, DRAFT_AUTOSAVE_INTERVAL_MS);
 
-    // ---- 卸载兜底（codex P4 二/三审 #4 + #3-b）：keepalive 仅在小 payload + 非 pause 期发 ----
+    // ---- 卸载兜底（codex P4 二/三审 #4 + #3-b + 债务 #44 基线与双发去重）----
     const flushOnUnload = () => {
-      // 主版本保存中暂停草稿（codex P4 三审 #3-b）：visibilitychange/pagehide 不能绕过 pause
-      if (Date.now() < moduleScopedPauseUntilRef.current) return;
-      // PUT 在途：避免并发发送第二个 PUT
-      if (inflightRef.current) return;
       const cur = projectRef.current;
       const cid = canvasIdRef.current;
       const bv = baseVersionRef.current;
-      if (cur === null || cid === null || bv === null) return;
-      const snapshot = canonicalizeProject(cur);
-      if (snapshot === lastSnapshotRef.current) return;
-      const bytes = new Blob([snapshot]).size;
-      if (bytes > KEEPALIVE_PAYLOAD_MAX_BYTES) {
+      const snapshot = cur !== null ? canonicalizeProject(cur) : '';
+      const bytes = cur !== null ? new Blob([snapshot]).size : 0;
+      const resetPending =
+        lastSeenResetVersionRef.current !== moduleScopedSnapshotResetVersion.current;
+
+      const decision = evaluateUnloadFlush({
+        paused: Date.now() < moduleScopedPauseUntilRef.current,
+        inflight: inflightRef.current,
+        hasProject: cur !== null,
+        canvasId: cid,
+        baseVersion: bv,
+        dirty: dirtyRef.current,
+        snapshot,
+        lastSnapshot: lastSnapshotRef.current,
+        resetPending,
+        lastFlushedKey: lastFlushedUnloadKeyRef.current,
+        bytes,
+        maxBytes: KEEPALIVE_PAYLOAD_MAX_BYTES,
+      });
+
+      if (decision.action === 'skip') return;
+      if (decision.action === 'rebaseline') {
+        lastSnapshotRef.current = decision.snapshot;
+        if (resetPending) {
+          lastSeenResetVersionRef.current = moduleScopedSnapshotResetVersion.current;
+        }
+        lastFlushedUnloadKeyRef.current = null;
+        return;
+      }
+      if (decision.action === 'too_large') {
         // 大草稿 keepalive 不可靠 → 跳过 + 顶栏 UI 反馈（codex P4 三审 medium 12）
         // status='failed' 让"草稿保存失败（重试中）"提示用户，下次正常 30s tick 仍会尝试
         setStatus('failed');
@@ -281,7 +389,12 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         );
         return;
       }
-      void putDraft(cid, snapshot, bv, { keepalive: true }).catch(() => {
+
+      if (resetPending) {
+        lastSeenResetVersionRef.current = moduleScopedSnapshotResetVersion.current;
+      }
+      lastFlushedUnloadKeyRef.current = decision.flushKey;
+      void putDraft(cid!, snapshot, bv!, { keepalive: true }).catch(() => {
         // 兜底失败不弹错
       });
     };
