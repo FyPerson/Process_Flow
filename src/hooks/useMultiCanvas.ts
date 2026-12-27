@@ -18,6 +18,7 @@ import {
   deleteDraft as apiDeleteDraft,
   saveCanvas as apiSaveCanvas,
 } from '../api/canvases';
+import { nextDraftWriteStamp } from '../api/draftWriteFence';
 import type { Conflict, MergeReport } from '../api/canvases.types';
 import {
   pauseDraftAutosave,
@@ -886,8 +887,10 @@ export function useMultiCanvas(
       throw new Error('no canvasId; call createOnServer first');
     }
 
-    // 捕获发请求时的修改序号；网络往返期间用户继续改 → ref 会变大 → 不清 dirty
+    // 捕获发请求时的修改序号与草稿删除写戳（八审 Codex R1 + Claude R1：
+    // 写戳绑定在发起保存的时刻，若保存飞行期间另一标签页写入了更高代次草稿，随后的 DELETE 会被判 stale 不误删）
     const capturedSeq = changeSeqRef.current;
+    const deleteDraftStamp = nextDraftWriteStamp();
 
     saveInFlightRef.current = true;
     setSaving(true);
@@ -948,7 +951,7 @@ export function useMultiCanvas(
           bumpLoadRevision();
           setDirty(false);
           try {
-            await apiDeleteDraft(capturedCanvasId);
+            await apiDeleteDraft(capturedCanvasId, deleteDraftStamp);
           } catch (delErr) {
             console.warn('[draft] delete after merged save failed', delErr);
           }
@@ -982,7 +985,7 @@ export function useMultiCanvas(
       // 阶段 4 P4E + P4 三审 #3-a：主版本保存成功 → 清掉自己的草稿
       // 必须 await 让 DELETE 完成后再 reset+resume，否则旧 PUT 仍可能晚到把已删草稿复活
       try {
-        await apiDeleteDraft(capturedCanvasId);
+        await apiDeleteDraft(capturedCanvasId, deleteDraftStamp);
       } catch (delErr) {
         console.warn('[draft] delete after main save failed', delErr);
       }

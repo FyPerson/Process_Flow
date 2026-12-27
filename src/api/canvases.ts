@@ -3,7 +3,7 @@
 
 import type { MultiCanvasProject } from '../types/flow.ts';
 import type { Conflict, SaveCanvasResultClient } from './canvases.types.ts';
-import { nextDraftWriteStamp, syncDraftClientGenFromStorage } from './draftWriteFence';
+import { nextDraftWriteStamp } from './draftWriteFence';
 
 const TOKEN_KEY = 'business-flow:jwt';
 
@@ -364,12 +364,14 @@ export interface DeleteDraftResponse {
   currentWatermark?: DraftWriteWatermarkClient;
 }
 
-/** 删草稿（幂等；七审 Codex R1/R3 + Claude R1/R2：
- *  发起前先从 localStorage 同步激活页代次；若仍收到 staleIgnored，绝不自动提代重删较新草稿，
- *  而是显式返回 deleted=false + staleIgnored=true 并打印告警。） */
-export async function deleteDraft(canvasId: number): Promise<DeleteDraftResponse> {
-  syncDraftClientGenFromStorage();
-  const stamp = nextDraftWriteStamp();
+/** 删草稿（幂等；八审 Codex R1 + Claude R1：
+ *  绝不在发送前自动从 localStorage 窃取其他标签页的更高代次；支持由调用方在用户触发保存/放弃时刻预捕获写戳，
+ *  若收到 staleIgnored 绝不自动提代重删较新草稿，显式返回 deleted=false + staleIgnored=true。） */
+export async function deleteDraft(
+  canvasId: number,
+  preCapturedStamp?: DraftWriteWatermarkClient,
+): Promise<DeleteDraftResponse> {
+  const stamp = preCapturedStamp ?? nextDraftWriteStamp();
   const res = await apiFetch<{
     ok: true;
     staleIgnored?: boolean;

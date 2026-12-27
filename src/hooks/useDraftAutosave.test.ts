@@ -28,7 +28,6 @@ import {
   getDraftClientGen,
   nextDraftWriteStamp,
   promoteDraftClientGen,
-  syncDraftClientGenFromStorage,
 } from '../api/draftWriteFence';
 import { deepEqualStorageNodes } from './useMultiCanvas';
 import { loadDraft, serializeDraftBusinessSnapshot } from '../pages/DraftSandbox/persistence';
@@ -679,7 +678,7 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     assert.deepEqual(decision, { action: 'too_large' });
   });
 
-  it('3. promoteDraftClientGen 与 syncDraftClientGenFromStorage 单调提升代次且重置本代次序号（六审 Claude R1）', () => {
+  it('3. promoteDraftClientGen 仅在显式调用时单调提升代次且重置本代次序号（八审 Codex R2）', () => {
     const prevStorage = (globalThis as Record<string, unknown>).localStorage;
     const store = new Map<string, string>();
     (globalThis as Record<string, unknown>).localStorage = {
@@ -692,19 +691,18 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       const s1 = nextDraftWriteStamp();
       assert.equal(s1.clientGen, gen1);
 
-      // 收到更高服务端水位 → 提升代次并重置 seq=1
-      const higherWatermarkGen = gen1 + 50_000;
-      const gen2 = promoteDraftClientGen(higherWatermarkGen);
-      assert.ok(gen2 > higherWatermarkGen);
+      // 兄弟标签页把更高代次写入 localStorage 后，本页未显式提代时继续保留原 gen1（不窃取他页代次）
+      const siblingGen = gen1 + 50_000;
+      store.set('business-flow:draft-client-gen:v1', String(siblingGen));
+      const sStillOld = nextDraftWriteStamp();
+      assert.equal(sStillOld.clientGen, gen1);
+
+      // 仅在用户产生新编辑意图显式调用 promoteDraftClientGen 时提升代次并重置 seq=1
+      const gen2 = promoteDraftClientGen(siblingGen);
+      assert.ok(gen2 > siblingGen);
       const s2 = nextDraftWriteStamp();
       assert.equal(s2.clientGen, gen2);
       assert.equal(s2.clientSeq, 1);
-
-      // 兄弟标签页把更高代次写入 localStorage → 切回前台 sync 自动提升
-      const siblingGen = gen2 + 100;
-      store.set('business-flow:draft-client-gen:v1', String(siblingGen));
-      const gen3 = syncDraftClientGenFromStorage();
-      assert.ok(gen3 > siblingGen);
     } finally {
       if (prevStorage === undefined) {
         delete (globalThis as Record<string, unknown>).localStorage;
@@ -714,27 +712,29 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     }
   });
 
-  it('4. resolveDraftWriteOutcome：staleIgnored 绝不重放且阻塞原快照；旧 tick 回包遇新编辑不误标 saved（七审 Codex R2/R5）', () => {
+  it('4. resolveDraftWriteOutcome：stale_conflict 失效旧基线并阻塞原快照；撤销回旧基线触发新编辑同步（八审 Codex R2/R3/R5）', () => {
     const stale = resolveDraftWriteOutcome({
       staleIgnored: true,
       watermarkGen: 500,
-      sentSnapshot: '{"v":"A"}',
-      currentSnapshot: '{"v":"A"}',
+      sentSnapshot: '{"v":"C"}',
+      currentSnapshot: '{"v":"C"}',
     });
     assert.deepEqual(stale, {
       kind: 'stale_conflict',
-      blockSnapshot: '{"v":"A"}',
+      blockSnapshot: '{"v":"C"}',
       watermarkFloor: 500,
     });
 
-    // 被 stale 阻塞的同一历史快照 → tick 与卸载均不自动重放，用户产生新编辑 B 后才解除阻塞
+    // 冲突后 lastSnapshot 已失效为 null、hasDraftOnServer=true、blockedSnapshot='{"v":"C"}'：
+    // 1) 停留在被拒快照 C → tick 与 unload 均不重放
     assert.deepEqual(
       evaluateTickSync(
         mkTickInput({
           dirty: true,
-          lastSnapshot: '{"v":"0"}',
-          snapshot: '{"v":"A"}',
-          blockedSnapshot: '{"v":"A"}',
+          hasDraftOnServer: true,
+          lastSnapshot: null,
+          snapshot: '{"v":"C"}',
+          blockedSnapshot: '{"v":"C"}',
           blockedReason: 'stale',
         }),
       ),
@@ -744,21 +744,24 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       evaluateUnloadFlush(
         mkUnloadInput({
           dirty: true,
-          lastSnapshot: '{"v":"0"}',
-          snapshot: '{"v":"A"}',
-          blockedSnapshot: '{"v":"A"}',
+          hasDraftOnServer: true,
+          lastSnapshot: null,
+          snapshot: '{"v":"C"}',
+          blockedSnapshot: '{"v":"C"}',
           blockedReason: 'stale',
         }),
       ),
       { action: 'skip' },
     );
+    // 2) 用户撤销回先前曾保存的 A（A !== C，且旧基线 A 已失效为 null）→ 不误判 no_changes，正常 put A
     assert.deepEqual(
       evaluateTickSync(
         mkTickInput({
           dirty: true,
-          lastSnapshot: '{"v":"0"}',
-          snapshot: '{"v":"B"}',
-          blockedSnapshot: '{"v":"A"}',
+          hasDraftOnServer: true,
+          lastSnapshot: null,
+          snapshot: '{"v":"A"}',
+          blockedSnapshot: '{"v":"C"}',
           blockedReason: 'stale',
         }),
       ),
@@ -792,7 +795,7 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     );
   });
 
-  it('5. 客户端 deleteDraft 收到 staleIgnored 时绝不自动提代二次重删，明确返回 deleted=false（七审 Codex R1/R3 + Claude R1/R2）', async () => {
+  it('5. 客户端 deleteDraft 不窃取 localStorage 中他页更高代次，收到 staleIgnored 绝不二次重删（八审 Codex R1 + Claude R1）', async () => {
     const prevFetch = globalThis.fetch;
     const prevStorage = (globalThis as Record<string, unknown>).localStorage;
     const store = new Map<string, string>();
@@ -801,6 +804,11 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       setItem: (k: string, v: string) => store.set(k, v),
       removeItem: (k: string) => store.delete(k),
     };
+    const ownGen = getDraftClientGen();
+    // 模拟同浏览器兄弟标签页 B 在 localStorage 写入了更高代次
+    const siblingGen = ownGen + 99_999;
+    store.set('business-flow:draft-client-gen:v1', String(siblingGen));
+
     const calls: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       calls.push(String(input));
@@ -808,7 +816,7 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
         JSON.stringify({
           ok: true,
           staleIgnored: true,
-          currentWatermark: { clientGen: 9999999999999, clientSeq: 5 },
+          currentWatermark: { clientGen: siblingGen, clientSeq: 5 },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -817,6 +825,10 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     try {
       const res = await apiDeleteDraft(42);
       assert.equal(calls.length, 1, 'must NOT auto-retry DELETE on staleIgnored');
+      assert.ok(
+        calls[0].includes(`clientGen=${ownGen}&`),
+        `expected DELETE to use ownGen=${ownGen}, got ${calls[0]}`,
+      );
       assert.equal(res.deleted, false);
       assert.equal(res.staleIgnored, true);
     } finally {

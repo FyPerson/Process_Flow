@@ -26,6 +26,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import url from 'node:url';
 import express, { type Express } from 'express';
@@ -678,5 +679,78 @@ describe('P4B drafts 路由契约', () => {
       .prepare('SELECT client_gen, client_seq FROM draft_write_watermarks WHERE user_id=? AND canvas_id=?')
       .get(ALICE.id, cid) as { client_gen: number; client_seq: number } | undefined;
     assert.deepEqual(rowAfterDel, { client_gen: 500, client_seq: 8 });
+  });
+
+  it('25. 模拟 PM2 重启（关闭并重开真实 SQLite 文件库）后，水位依然生效拦截过期 PUT/DELETE 与无标记请求', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-wm-restart-'));
+    const dbFile = path.join(tmpDir, 'test.sqlite');
+    const prevDb = db;
+    const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    const now = Date.now();
+    const fixedHash = await hashPassword('test_password_8plus');
+
+    let diskDb1: Database.Database | null = null;
+    let diskDb2: Database.Database | null = null;
+    try {
+      diskDb1 = new Database(dbFile);
+      for (const file of files) {
+        diskDb1.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8'));
+      }
+      diskDb1
+        .prepare(
+          `INSERT INTO users (id, username, password_hash, role, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(ALICE.id, ALICE.username, fixedHash, ALICE.role, now, now);
+      diskDb1
+        .prepare(
+          `INSERT INTO canvases (id, name, visibility, is_public_to_guest, owner_id, data, version,
+            created_by, created_at, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(601, 'restart-test', 'private', 0, ALICE.id, JSON.stringify(makeMinProject()), 1,
+          ALICE.id, now, ALICE.id, now);
+      setDbForTesting(diskDb1);
+
+      const newerData = JSON.stringify({ after: 'before-restart' });
+      const put1 = await fetch(`${baseUrl}/api/canvases/601/draft`, {
+        method: 'PUT',
+        headers: jsonHeader(ALICE),
+        body: JSON.stringify({ data: newerData, baseVersion: 1, clientGen: 800, clientSeq: 2 }),
+      });
+      assert.equal(put1.status, 200);
+
+      // 关闭数据库并重新打开，模拟 PM2 进程重启
+      diskDb1.close();
+      diskDb1 = null;
+      diskDb2 = new Database(dbFile);
+      setDbForTesting(diskDb2);
+
+      // 重启后过期 PUT 与无标记 PUT 均仍被拦截，草稿保持不变
+      const stalePut = await fetch(`${baseUrl}/api/canvases/601/draft`, {
+        method: 'PUT',
+        headers: jsonHeader(ALICE),
+        body: JSON.stringify({ data: JSON.stringify({ stale: true }), baseVersion: 1, clientGen: 700, clientSeq: 9 }),
+      });
+      assert.equal(stalePut.status, 200);
+      assert.equal(((await stalePut.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+
+      const untaggedPut = await fetch(`${baseUrl}/api/canvases/601/draft`, {
+        method: 'PUT',
+        headers: jsonHeader(ALICE),
+        body: JSON.stringify({ data: JSON.stringify({ legacy: true }), baseVersion: 1 }),
+      });
+      assert.equal(untaggedPut.status, 409);
+
+      const getAfter = await fetch(`${baseUrl}/api/canvases/601/draft`, {
+        headers: authHeader(ALICE),
+      });
+      assert.equal(((await getAfter.json()) as { draft: { data: string } }).draft.data, newerData);
+    } finally {
+      setDbForTesting(prevDb);
+      if (diskDb1) diskDb1.close();
+      if (diskDb2) diskDb2.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

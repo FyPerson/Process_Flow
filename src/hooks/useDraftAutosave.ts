@@ -18,7 +18,6 @@ import {
   nextDraftWriteStamp,
   peekNextDraftWriteStamp,
   promoteDraftClientGen,
-  syncDraftClientGenFromStorage,
 } from '../api/draftWriteFence';
 import type { MultiCanvasProject, CanvasSheet, FlowConnector } from '../types/flow';
 
@@ -656,7 +655,10 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           currentSnapshot,
         });
         if (outcome.kind === 'stale_conflict') {
-          // 七审 Codex R2：禁止自动重放被拒旧快照，阻塞同快照并提示失败，保留未同步状态待用户新编辑
+          // 七/八审 Codex R2/R3：禁止自动重放被拒旧快照，立即失效旧基线（防撤销回旧基线误判 no_changes），
+          // 阻塞当前被拒快照并置 failed，仅记录水位下界待用户在本页产生新编辑意图时再提代写入
+          lastSnapshotRef.current = null;
+          hasDraftOnServerRef.current = true;
           blockedSnapshotRef.current = outcome.blockSnapshot;
           blockedReasonRef.current = 'stale';
           pendingWatermarkFloorRef.current = Math.max(
@@ -671,6 +673,9 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         if (outcome.markSaved) {
           setLastSavedAt(Date.now());
           setStatus('saved');
+        } else {
+          // 八审 Claude R3：保留大快照离页的 failed 告警不被覆盖，但将已无在途请求的 saving 收敛为 no_changes
+          setStatus((prev) => (prev === 'saving' ? 'no_changes' : prev));
         }
       } catch (err) {
         const contextStillCurrent = canCommitDraftWrite({
@@ -862,7 +867,9 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
               currentSnapshot,
             });
             if (outcome.kind === 'stale_conflict') {
-              // 七审 Codex R2：禁止自动重放被拒旧快照，阻塞同快照并置 failed，仅记录水位下界供后续新编辑提代
+              // 七/八审 Codex R2/R3：禁止自动重放被拒旧快照，同步失效旧基线、阻塞同快照并置 failed
+              lastSnapshotRef.current = null;
+              hasDraftOnServerRef.current = true;
               blockedSnapshotRef.current = outcome.blockSnapshot;
               blockedReasonRef.current = 'stale';
               pendingWatermarkFloorRef.current = Math.max(
@@ -877,6 +884,8 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             if (outcome.markSaved) {
               setLastSavedAt(Date.now());
               setStatus('saved');
+            } else {
+              setStatus((prev) => (prev === 'saving' ? 'no_changes' : prev));
             }
           } else if (
             !cancelled &&
@@ -948,20 +957,12 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         });
     };
 
+    // 八审 Codex R2：切回前台/获焦绝不静默提代，避免旧待保存快照（如超 60KB 离页失败）在无新编辑时覆盖其他标签页较新草稿
     const onVisibility = () => {
-      if (document.hidden) {
-        flushOnUnload();
-      } else {
-        // 六审 Claude R1：标签页切回前台时自动同步/提升代次，使当前激活页拥有最高写代次
-        syncDraftClientGenFromStorage();
-      }
-    };
-    const onFocus = () => {
-      syncDraftClientGenFromStorage();
+      if (document.hidden) flushOnUnload();
     };
     const onPagehide = () => flushOnUnload();
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', onFocus);
     window.addEventListener('pagehide', onPagehide);
 
     return () => {
@@ -971,7 +972,6 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       // cancelled + seq 校验已阻止其污染状态，让在途草稿自然落库避免丢数据
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', onPagehide);
     };
     // 关键：不依赖 project / baseVersion；只在 enabled / canvasId 变化时重启

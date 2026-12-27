@@ -1,13 +1,9 @@
-// 客户端草稿写代次与单调写序号（五/六审 Codex R1–R2 + Claude R1–R2）
+// 客户端草稿写代次与单调写序号（五至八审 Codex R1–R2 + Claude R1–R2）
 //
 // 设计：
-// - clientGen：每次页面加载从 localStorage 读取并单调递增（退化为 Date.now()），
-//   保证刷新后的新页面实例代次严格高于旧页面尚未到达服务端的 keepalive 请求。
-// - clientSeq：同一页面实例内单调递增，草稿 PUT 与 DELETE 共享同一序号空间，
-//   确保主版本保存/放弃草稿发出 DELETE 推进服务端水位后，更早发出的在途 PUT 无法复活已删草稿。
-// - promoteDraftClientGen / syncDraftClientGenFromStorage：
-//   当存活的旧标签页收到服务端 staleIgnored（附带 currentWatermark）或重新切回前台时，
-//   主动把本页 clientGen 提升到高于最新水位并回写 localStorage，既保跨重载防护，又避免双标签页/跨设备时钟偏差长期压制存活页。
+// - clientGen：每次页面加载分配一次并写入 localStorage，绝不在获焦/切回前台/发 DELETE 前静默窃取其他标签页的更高代次；
+// - clientSeq：同一页面实例内单调递增，草稿 PUT 与 DELETE 共享同一序号空间；
+// - promoteDraftClientGen：仅在收到服务端 staleIgnored 阻塞历史快照、且用户在本页产生新编辑意图后显式调用。
 
 const GEN_STORAGE_KEY = 'business-flow:draft-client-gen:v1';
 
@@ -46,7 +42,7 @@ export function getDraftClientGen(): number {
   return nextGen;
 }
 
-/** 将当前存活页面的 clientGen 提升至严格高于 minGenExclusive（及当前存储/本地代次），并重置本代次序号 */
+/** 仅在用户产生新编辑意图（快照变化解除 stale 阻塞）后显式提升本页代次至严格高于服务端已知水位 */
 export function promoteDraftClientGen(minGenExclusive = 0): number {
   const current = cachedClientGen ?? 0;
   const stored = readStoredGen();
@@ -56,16 +52,6 @@ export function promoteDraftClientGen(minGenExclusive = 0): number {
   cachedClientGen = nextGen;
   monotonicSeq = 0;
   return nextGen;
-}
-
-/** 切回前台/获焦时检查同浏览器是否有更新标签页写入了更高代次；若有则自动提升本页代次 */
-export function syncDraftClientGenFromStorage(): number {
-  const current = getDraftClientGen();
-  const stored = readStoredGen();
-  if (stored > current) {
-    return promoteDraftClientGen(stored);
-  }
-  return current;
 }
 
 export function nextDraftWriteStamp(): { clientGen: number; clientSeq: number } {
