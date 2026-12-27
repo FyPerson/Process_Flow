@@ -372,11 +372,11 @@ export interface DeleteDraftResponse {
   currentRevision?: number;
 }
 
-/** 删草稿（幂等；十审 CAS 协议：支持预捕获写戳、expectedRevision 精确匹配及 matchOwnOrExpected 条件删除） */
+/** 删草稿（幂等；十一审严格 CAS 协议：支持预捕获写戳、expectedRevision 精确匹配、matchOwnOrExpected 条件删除与 minBaseVersion 主版本防复活下界） */
 export async function deleteDraft(
   canvasId: number,
   preCapturedStamp?: DraftClientStamp,
-  options?: { expectedRevision?: number; matchOwnOrExpected?: boolean },
+  options?: { expectedRevision?: number; matchOwnOrExpected?: boolean; minBaseVersion?: number },
 ): Promise<DeleteDraftResponse> {
   const stamp = preCapturedStamp ?? nextDraftWriteStamp();
   const qs = new URLSearchParams({
@@ -388,6 +388,9 @@ export async function deleteDraft(
   }
   if (options?.matchOwnOrExpected) {
     qs.set('matchOwnOrExpected', '1');
+  }
+  if (options?.minBaseVersion !== undefined) {
+    qs.set('minBaseVersion', String(options.minBaseVersion));
   }
   const res = await apiFetch<{
     ok: true;

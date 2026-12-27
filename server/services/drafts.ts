@@ -1,4 +1,4 @@
-// 草稿业务服务层（阶段 4 P4B，方案 §4.6 + 判断点 7 + 体验止痛包十审服务端 CAS 协议）
+// 草稿业务服务层（阶段 4 P4B，方案 §4.6 + 判断点 7 + 体验止痛包十一审严格 CAS 协议）
 //
 // 设计约束：
 // - 每用户每画布只 1 份草稿（PRIMARY KEY user_id+canvas_id），upsert 覆盖
@@ -7,8 +7,11 @@
 // - 服务端权威修订号（draft_revisions）与单客户端写序号栅栏（draft_client_fences）完全分离，
 //   均与 drafts 表在同一 SQLite 事务内原子提交/回滚（PM2 重启不丢、无内存淘汰）：
 //   1. 同客户端乱序或 DELETE 后迟到 PUT：按 draft_client_fences(user_id, canvas_id, client_id) 原子拦截；
-//   2. 跨重载/多标签页/存量无主草稿/弹窗放弃：按 draft_revisions(revision, owner_client_id) 严格 CAS 校验；
-//   3. 已建立修订记录后，未刷新旧客户端的无标记写入返回 409 stale_draft_client。
+//   2. 同客户端连续在途写入（owner_start_revision）：确认中间无删除或他页写入时允许因果推进，避免同页自冲突；
+//   3. 跨重载主保存防复活（min_base_version）：本用户主保存后提高本用户在该画布的草稿 baseVersion 下界，
+//      拦截重载前旧页面迟到的低版本 PUT，同时不误伤其他用户基于旧主版本编辑的草稿；
+//   4. 存量草稿与旧无戳客户端：迁移回填初始修订记录并设 has_tagged_client=1；新画布旧端写入亦递增 revision，
+//      一旦新端接入后未刷新旧端无标记写入返回 409 stale_draft_client。
 
 import { getDb } from '../db/index.ts';
 
@@ -27,6 +30,9 @@ export interface DraftRow {
 interface DraftRevisionRow {
   revision: number;
   owner_client_id: string | null;
+  owner_start_revision: number;
+  min_base_version: number;
+  has_tagged_client: number;
 }
 
 function readDraftRevisionRow(
@@ -36,7 +42,8 @@ function readDraftRevisionRow(
 ): DraftRevisionRow | null {
   const row = db
     .prepare(
-      `SELECT revision, owner_client_id FROM draft_revisions
+      `SELECT revision, owner_client_id, owner_start_revision, min_base_version, has_tagged_client
+       FROM draft_revisions
        WHERE user_id=? AND canvas_id=?`,
     )
     .get(userId, canvasId) as DraftRevisionRow | undefined;
@@ -49,16 +56,34 @@ function upsertDraftRevisionRow(
   canvasId: number,
   revision: number,
   ownerClientId: string | null,
+  ownerStartRevision: number,
+  minBaseVersion: number,
+  hasTaggedClient: 0 | 1,
   now: number,
 ): void {
   db.prepare(
-    `INSERT INTO draft_revisions (user_id, canvas_id, revision, owner_client_id, updated_at)
-     VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO draft_revisions (
+       user_id, canvas_id, revision, owner_client_id, owner_start_revision,
+       min_base_version, has_tagged_client, updated_at
+     )
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, canvas_id) DO UPDATE
      SET revision=excluded.revision,
          owner_client_id=excluded.owner_client_id,
+         owner_start_revision=excluded.owner_start_revision,
+         min_base_version=MAX(draft_revisions.min_base_version, excluded.min_base_version),
+         has_tagged_client=MAX(draft_revisions.has_tagged_client, excluded.has_tagged_client),
          updated_at=excluded.updated_at`,
-  ).run(userId, canvasId, revision, ownerClientId, now);
+  ).run(
+    userId,
+    canvasId,
+    revision,
+    ownerClientId,
+    ownerStartRevision,
+    minBaseVersion,
+    hasTaggedClient,
+    now,
+  );
 }
 
 function readClientFenceSeq(
@@ -95,8 +120,8 @@ function advanceClientFenceSeq(
 
 export interface PutDraftResult {
   ok: boolean;
-  status?: 409 | 413 | 429;
-  error?: 'draft_too_large' | 'draft_quota_exceeded' | 'stale_draft_client';
+  status?: 400 | 409 | 413 | 429;
+  error?: 'invalid_input' | 'draft_too_large' | 'draft_quota_exceeded' | 'stale_draft_client';
   message?: string;
   savedAt?: number;
   revision?: number;
@@ -106,8 +131,8 @@ export interface PutDraftResult {
 
 export interface DeleteDraftResult {
   ok: boolean;
-  status?: 409;
-  error?: 'stale_draft_client';
+  status?: 400 | 409;
+  error?: 'invalid_input' | 'stale_draft_client';
   message?: string;
   revision?: number;
   staleIgnored?: boolean;
@@ -135,7 +160,7 @@ export function getDraft(input: { userId: number; canvasId: number }): DraftRow 
 }
 
 /**
- * upsert 草稿（事务内原子执行：单端序号栅栏 + 修订号 CAS + 配额校验 + 落库）
+ * upsert 草稿（事务内原子执行：单端序号栅栏 + 主版本下界 + 严格修订号 CAS / 同端因果连续推进 + 配额校验 + 落库）
  */
 export function putDraft(input: {
   userId: number;
@@ -157,9 +182,25 @@ export function putDraft(input: {
     };
   }
 
+  const hasAnyTag =
+    input.clientId !== undefined ||
+    input.clientSeq !== undefined ||
+    input.expectedRevision !== undefined;
+  const hasStamp =
+    input.clientId !== undefined &&
+    input.clientSeq !== undefined &&
+    input.expectedRevision !== undefined;
+  if (hasAnyTag && !hasStamp) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_input',
+      message: 'clientId, clientSeq, and expectedRevision must all be provided together',
+    };
+  }
+
   const db = getDb();
   const now = input.now ?? Date.now();
-  const hasStamp = input.clientId !== undefined && input.clientSeq !== undefined;
 
   const tx = db.transaction(() => {
     const existing = db
@@ -168,8 +209,11 @@ export function putDraft(input: {
     const revRow = readDraftRevisionRow(db, input.userId, input.canvasId);
     const currentRevision = revRow?.revision ?? 0;
     const ownerClientId = revRow?.owner_client_id ?? null;
+    const ownerStartRevision = revRow?.owner_start_revision ?? currentRevision;
+    const minBaseVersion = revRow?.min_base_version ?? 0;
+    const hasTaggedClient = revRow?.has_tagged_client ?? 0;
 
-    if (revRow && !hasStamp) {
+    if (hasTaggedClient === 1 && !hasStamp) {
       return {
         ok: false as const,
         status: 409 as const,
@@ -189,20 +233,29 @@ export function putDraft(input: {
         };
       }
 
-      if (input.expectedRevision !== undefined) {
-        if (currentRevision !== input.expectedRevision) {
-          return {
-            ok: true as const,
-            savedAt: existing?.saved_at ?? now,
-            staleIgnored: true as const,
-            currentRevision,
-          };
-        }
-      } else if (existing && ownerClientId !== input.clientId!) {
-        // 未显式声明 expectedRevision 时，不允许静默覆盖其他标签页或存量无主草稿
+      // 十一审 Codex R3：本用户在该画布提交更新主版本后，拦截重载前旧页面迟到的低 baseVersion 草稿
+      if (input.baseVersion < minBaseVersion) {
         return {
           ok: true as const,
-          savedAt: existing.saved_at,
+          savedAt: existing?.saved_at ?? now,
+          staleIgnored: true as const,
+          currentRevision,
+        };
+      }
+
+      // 十一审 Codex R1 + R4：严格要求 expectedRevision；
+      // 允许精确匹配 currentRevision，或同客户端连续无中断归属区间内的因果推进（中间无删除/无他页写入）
+      const exactMatch = currentRevision === input.expectedRevision!;
+      const sameClientUnbrokenStreak =
+        existing !== undefined &&
+        ownerClientId === input.clientId! &&
+        input.expectedRevision! >= ownerStartRevision &&
+        input.expectedRevision! < currentRevision;
+
+      if (!exactMatch && !sameClientUnbrokenStreak) {
+        return {
+          ok: true as const,
+          savedAt: existing?.saved_at ?? now,
           staleIgnored: true as const,
           currentRevision,
         };
@@ -227,14 +280,41 @@ export function putDraft(input: {
            saved_at=excluded.saved_at`,
     ).run(input.userId, input.canvasId, input.data, input.baseVersion, now);
 
+    const nextRevision = currentRevision + 1;
     if (hasStamp) {
-      const nextRevision = currentRevision + 1;
-      upsertDraftRevisionRow(db, input.userId, input.canvasId, nextRevision, input.clientId!, now);
+      const nextOwnerStart =
+        existing !== undefined && ownerClientId === input.clientId!
+          ? ownerStartRevision
+          : currentRevision;
+      upsertDraftRevisionRow(
+        db,
+        input.userId,
+        input.canvasId,
+        nextRevision,
+        input.clientId!,
+        nextOwnerStart,
+        minBaseVersion,
+        1,
+        now,
+      );
       advanceClientFenceSeq(db, input.userId, input.canvasId, input.clientId!, input.clientSeq!, now);
       return { ok: true as const, savedAt: now, revision: nextRevision, staleIgnored: false as const };
     }
 
-    return { ok: true as const, savedAt: now, revision: currentRevision, staleIgnored: false as const };
+    // 十一审 Codex R5：未刷新旧客户端在过渡期写入同样递增 revision（保留 has_tagged_client=0），
+    // 确保新页面已读出的旧 expectedRevision 立即失效，绝不误删旧端随后写入的新草稿
+    upsertDraftRevisionRow(
+      db,
+      input.userId,
+      input.canvasId,
+      nextRevision,
+      null,
+      nextRevision,
+      minBaseVersion,
+      0,
+      now,
+    );
+    return { ok: true as const, savedAt: now, revision: nextRevision, staleIgnored: false as const };
   });
 
   const result = tx();
@@ -262,11 +342,11 @@ export function putDraft(input: {
 }
 
 /**
- * 删草稿（幂等；十审完整 CAS 语义）：
- * - 只要传入 (clientId, clientSeq) 且未落后于本端栅栏，无论条件删除是否跳过他页草稿，
- *   均在同一事务内推进 draft_client_fences(clientId)，永久封堵本页更早的在途 PUT（防复活/覆写）；
+ * 删草稿（幂等；十一审严格条件 CAS 语义）：
+ * - 带 (clientId, clientSeq) 时强制要求声明条件模式（expectedRevision 或 matchOwnOrExpected=true），不允许无条件删他页草稿；
+ * - 只要传入 (clientId, clientSeq) 且未落后于本端栅栏，无论是否跳过他页草稿或当前无草稿，
+ *   均在同事务内推进 draft_client_fences(clientId) 与 min_base_version（主保存防跨重载复活）；
  * - matchOwnOrExpected=true（主保存清理）：仅当草稿归属本 clientId、或当前修订号与已接管 expectedRevision 精确一致时才删除；
- *   他页草稿与存量无主草稿均受保护不误删；
  * - 显式放弃（传 expectedRevision 且不传 matchOwnOrExpected）：仅当当前修订号与恢复弹窗所展示的 expectedRevision 一致时才删除。
  */
 export function deleteDraft(input: {
@@ -276,11 +356,31 @@ export function deleteDraft(input: {
   clientSeq?: number;
   expectedRevision?: number;
   matchOwnOrExpected?: boolean;
+  minBaseVersion?: number;
   now?: number;
 }): DeleteDraftResult {
+  const hasStamp = input.clientId !== undefined && input.clientSeq !== undefined;
+  const hasCondition =
+    input.expectedRevision !== undefined || Boolean(input.matchOwnOrExpected);
+  if (hasStamp && !hasCondition) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_input',
+      message: 'tagged DELETE requires expectedRevision or matchOwnOrExpected=1',
+    };
+  }
+  if (!hasStamp && (hasCondition || input.minBaseVersion !== undefined)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_input',
+      message: 'conditional DELETE options require clientId and clientSeq',
+    };
+  }
+
   const db = getDb();
   const now = input.now ?? Date.now();
-  const hasStamp = input.clientId !== undefined && input.clientSeq !== undefined;
 
   const tx = db.transaction(() => {
     const existing = db
@@ -289,8 +389,12 @@ export function deleteDraft(input: {
     const revRow = readDraftRevisionRow(db, input.userId, input.canvasId);
     const currentRevision = revRow?.revision ?? 0;
     const ownerClientId = revRow?.owner_client_id ?? null;
+    const ownerStartRevision = revRow?.owner_start_revision ?? currentRevision;
+    const prevMinBaseVersion = revRow?.min_base_version ?? 0;
+    const nextMinBaseVersion = Math.max(prevMinBaseVersion, input.minBaseVersion ?? 0);
+    const hasTaggedClient = revRow?.has_tagged_client ?? 0;
 
-    if (revRow && !hasStamp) {
+    if (hasTaggedClient === 1 && !hasStamp) {
       return {
         ok: false as const,
         status: 409 as const,
@@ -309,8 +413,7 @@ export function deleteDraft(input: {
         };
       }
 
-      // 十审 Codex R1：先在同事务内推进本 clientId 的防复活栅栏，
-      // 即使下方条件删除跳过他页草稿，本页更早发出的在途 keepalive PUT 仍被永久拦截
+      // 先在同事务内推进本 clientId 栅栏，即便下方跳过他页草稿，本页更早在途 PUT 仍被永久拦截
       advanceClientFenceSeq(db, input.userId, input.canvasId, input.clientId!, input.clientSeq!, now);
 
       if (existing) {
@@ -319,7 +422,18 @@ export function deleteDraft(input: {
           const matchesAdopted =
             input.expectedRevision !== undefined && currentRevision === input.expectedRevision;
           if (!ownedBySelf && !matchesAdopted) {
-            // 保护他页草稿与存量无主草稿（十审 Codex R2 + Claude R1）
+            // 保护他页草稿与存量无主草稿；若本用户刚提交了更高主版本，仍落库 min_base_version 与 has_tagged_client=1
+            upsertDraftRevisionRow(
+              db,
+              input.userId,
+              input.canvasId,
+              currentRevision,
+              ownerClientId,
+              ownerStartRevision,
+              nextMinBaseVersion,
+              1,
+              now,
+            );
             return {
               ok: true as const,
               staleIgnored: true as const,
@@ -330,7 +444,18 @@ export function deleteDraft(input: {
           input.expectedRevision !== undefined &&
           currentRevision !== input.expectedRevision
         ) {
-          // 显式放弃弹窗期间有他页更新了草稿 → 不删未见新草稿（十审 Codex R3 + Claude R3）
+          // 显式放弃弹窗期间草稿已变更 → 不删未见新草稿
+          upsertDraftRevisionRow(
+            db,
+            input.userId,
+            input.canvasId,
+            currentRevision,
+            ownerClientId,
+            ownerStartRevision,
+            nextMinBaseVersion,
+            1,
+            now,
+          );
           return {
             ok: true as const,
             staleIgnored: true as const,
@@ -345,19 +470,35 @@ export function deleteDraft(input: {
         input.userId,
         input.canvasId,
       );
-      if (hasStamp) {
-        const nextRevision = currentRevision + 1;
-        upsertDraftRevisionRow(db, input.userId, input.canvasId, nextRevision, null, now);
-        return { ok: true as const, revision: nextRevision, staleIgnored: false as const };
-      }
-      return { ok: true as const, revision: currentRevision, staleIgnored: false as const };
+      const nextRevision = currentRevision + 1;
+      upsertDraftRevisionRow(
+        db,
+        input.userId,
+        input.canvasId,
+        nextRevision,
+        null,
+        nextRevision,
+        nextMinBaseVersion,
+        hasStamp ? 1 : 0,
+        now,
+      );
+      return { ok: true as const, revision: nextRevision, staleIgnored: false as const };
     }
 
-    // 无现存草稿时：不递增 revision（避免误伤其他干净标签页基于当前 revision 的首次 PUT），
-    // 若尚未建立 revRow 则以 revision=0 建行以保持旧客户端 409 防护；
-    // 本客户端的 draft_client_fences 已在上方推进，仍可永久拦住本页更早发出的在途 PUT。
-    if (hasStamp && !revRow) {
-      upsertDraftRevisionRow(db, input.userId, input.canvasId, 0, null, now);
+    // 无现存草稿时：不递增 revision（避免误伤同版本其他干净标签页的首次 PUT），
+    // 同时在事务内落库 nextMinBaseVersion（防跨重载旧版本 PUT 复活）与 has_tagged_client=1（维持旧端 409 防护）
+    if (hasStamp) {
+      upsertDraftRevisionRow(
+        db,
+        input.userId,
+        input.canvasId,
+        currentRevision,
+        ownerClientId,
+        ownerStartRevision,
+        nextMinBaseVersion,
+        1,
+        now,
+      );
     }
     return { ok: true as const, revision: currentRevision, staleIgnored: false as const };
   });

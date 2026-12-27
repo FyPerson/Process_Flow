@@ -14,7 +14,7 @@
 // D-5（当前）：撤销/重做（Ctrl+Z / Ctrl+Y）+ 容量保护提示（节点 > 100 黄字）
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useBlocker, useNavigate } from 'react-router-dom';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -292,16 +292,23 @@ function DraftSandboxInner() {
     };
   }, [flushPendingSave]);
 
-  const handleBackToLogin = useCallback(() => {
+  // 十一审 Codex R8：统一拦截所有 SPA 路由离开（含点击"返回登录页"及浏览器历史后退/前进），
+  // 在路由提交前先尝试同步落盘；若存储已满/禁用导致失败，弹窗确认是否放弃改动离开
+  useBlocker(({ currentLocation, nextLocation }) => {
+    if (currentLocation.pathname === nextLocation.pathname) return false;
     const result = flushPendingSave(true);
     if (result && !result.ok) {
       const ok = window.confirm(
-        '本地草稿未能保存（存储已满或被浏览器禁用），返回登录页可能丢失刚刚的改动。确定离开吗？',
+        '本地草稿未能保存（存储已满或被浏览器禁用），离开可能丢失刚刚的改动。确定离开吗？',
       );
-      if (!ok) return;
+      return !ok;
     }
+    return false;
+  });
+
+  const handleBackToLogin = useCallback(() => {
     navigate('/');
-  }, [flushPendingSave, navigate]);
+  }, [navigate]);
 
   const onConnect = useCallback(
     (params: Connection) => {

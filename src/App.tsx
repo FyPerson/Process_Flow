@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext.tsx';
 import { LoginPage } from './auth/LoginPage.tsx';
 import { Navigation } from './components/Navigation';
@@ -176,38 +176,36 @@ function AppShell() {
   );
 }
 
+const appRouter = createBrowserRouter([
+  {
+    // 把 /draft 提到 AuthProvider 外，完全独立的游客草稿沙箱（同时提供 Data Router 能力以支持 SPA 离页守卫 useBlocker）
+    path: '/draft',
+    element: <DraftSandbox />,
+  },
+  {
+    path: '/*',
+    element: (
+      <AuthProvider>
+        {/* Day 4 F-8 + H2：ToastProvider 挂应用根，所有页面 useToast() 可用 */}
+        <ToastProvider>
+          <div
+            style={{
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              background: 'var(--bg-app, #f4f7fb)',
+            }}
+          >
+            <AppShell />
+          </div>
+        </ToastProvider>
+      </AuthProvider>
+    ),
+  },
+]);
+
 function App() {
-  return (
-    <BrowserRouter>
-      {/* 顶层 Routes：把 /draft 提到 AuthProvider 外，完全独立的游客草稿沙箱
-       *  - /draft 不进 AuthProvider，未登录用户也能直接访问
-       *  - 详见 docs/规划/游客草稿能力/方案.md §3.1 路由与 Auth 隔离
-       */}
-      <Routes>
-        <Route path="/draft" element={<DraftSandbox />} />
-        <Route
-          path="/*"
-          element={
-            <AuthProvider>
-              {/* Day 4 F-8 + H2：ToastProvider 挂应用根，所有页面 useToast() 可用 */}
-              <ToastProvider>
-                <div
-                  style={{
-                    height: '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    background: 'var(--bg-app, #f4f7fb)',
-                  }}
-                >
-                  <AppShell />
-                </div>
-              </ToastProvider>
-            </AuthProvider>
-          }
-        />
-      </Routes>
-    </BrowserRouter>
-  );
+  return <RouterProvider router={appRouter} />;
 }
 
 export default App;

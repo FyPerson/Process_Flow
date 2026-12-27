@@ -17,7 +17,11 @@ import {
   canonicalizeProject,
   evaluateTickSync,
   evaluateUnloadFlush,
+  isDraftAutosavePaused,
+  pauseDraftAutosave,
+  releaseMainSavePause,
   resolveDraftWriteOutcome,
+  resumeDraftAutosave,
   shouldEagerRebaseline,
   type DraftWriteCommitCheckInput,
   type TickSyncInput,
@@ -758,19 +762,48 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       ),
       { action: 'skip' },
     );
-    // 用户撤销回先前曾保存的 A（A !== C，且旧基线 A 已失效为 null）→ 不误判 no_changes，正常 put A
+    // 十一审 Codex R2：跨客户端 stale_conflict 进入 draftConflictBlocked=true 后，
+    // 即使快照继续变化为新内容 '{"v":"D"}'，tick 与离页均不得静默覆盖他页草稿，直到发生 resetPending（主保存/重载）
     assert.deepEqual(
       evaluateTickSync(
         mkTickInput({
           dirty: true,
           hasDraftOnServer: true,
           lastSnapshot: null,
-          snapshot: '{"v":"A"}',
+          snapshot: '{"v":"D"}',
+          draftConflictBlocked: true,
           blockedSnapshot: '{"v":"C"}',
           blockedReason: 'stale',
         }),
       ),
-      { action: 'put', consumeReset: false },
+      { action: 'blocked' },
+    );
+    assert.deepEqual(
+      evaluateUnloadFlush(
+        mkUnloadInput({
+          dirty: true,
+          hasDraftOnServer: true,
+          lastSnapshot: null,
+          snapshot: '{"v":"D"}',
+          draftConflictBlocked: true,
+          blockedSnapshot: '{"v":"C"}',
+          blockedReason: 'stale',
+        }),
+      ),
+      { action: 'skip' },
+    );
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          dirty: true,
+          hasDraftOnServer: true,
+          lastSnapshot: null,
+          snapshot: '{"v":"D"}',
+          draftConflictBlocked: true,
+          resetPending: true,
+        }),
+      ),
+      { action: 'put', consumeReset: true },
     );
 
     // tick 发送 A 期间用户继续编辑为超阈值大快照 B → A 成功后仅更新 lastSnapshot=A，不将状态覆盖为 saved
@@ -830,16 +863,29 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       await apiDeleteDraft(
         42,
         { clientId: 'tab_fixed', clientSeq: 7 },
-        { expectedRevision: 3, matchOwnOrExpected: true },
+        { expectedRevision: 3, matchOwnOrExpected: true, minBaseVersion: 5 },
       );
       assert.equal(calls.length, 2);
       assert.ok(
-        calls[1].includes('clientId=tab_fixed&clientSeq=7&expectedRevision=3&matchOwnOrExpected=1'),
-        `expected preCapturedStamp + CAS params in URL, got ${calls[1]}`,
+        calls[1].includes('clientId=tab_fixed&clientSeq=7&expectedRevision=3&matchOwnOrExpected=1&minBaseVersion=5'),
+        `expected preCapturedStamp + CAS + minBaseVersion params in URL, got ${calls[1]}`,
       );
     } finally {
       globalThis.fetch = prevFetch;
     }
+  });
+
+  it('6. 十一审 Codex R7：引用计数主保存暂停锁不受慢保存超时影响，releaseMainSavePause(0) 后立即解除', () => {
+    resumeDraftAutosave();
+    assert.equal(isDraftAutosavePaused(), false);
+    pauseDraftAutosave();
+    assert.equal(isDraftAutosavePaused(), true);
+    pauseDraftAutosave();
+    releaseMainSavePause(0);
+    assert.equal(isDraftAutosavePaused(), true, 'still held by outer save');
+    releaseMainSavePause(0);
+    assert.equal(isDraftAutosavePaused(), false);
+    resumeDraftAutosave();
   });
 });
 

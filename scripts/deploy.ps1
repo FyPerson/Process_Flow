@@ -108,22 +108,31 @@ if ($pm2Exit -ne 0) {
     exit 1
 }
 # pm2 list 表格行：│ 3 │ business-flow │ ... │ 0s │ ... │
-# 找含 PM2AppName 的那一行，从中找出第一个匹配 \d+(s|m|h|d) 的串作为 uptime
-$targetLine = $pm2Output | Where-Object { $_ -match [regex]::Escape($PM2AppName) } | Select-Object -First 1
+# 按表格列精确匹配应用名（避免子串误命中如 business-flow-staging），并验证秒级 uptime 严格小于 60s
+$escapedApp = [regex]::Escape($PM2AppName)
+$targetLine = $pm2Output | Where-Object { $_ -match "[│|]\s*\d+\s*[│|]\s*$escapedApp\s*[│|]" } | Select-Object -First 1
 if (-not $targetLine) {
-    Write-Host "  ✗ pm2 list 输出里找不到 $PM2AppName 行" -ForegroundColor Red
+    Write-Host "  ✗ pm2 list 输出里找不到精确匹配的 $PM2AppName 行" -ForegroundColor Red
     Write-Host "    PM2 应用可能未注册；尝试：ssh ... pm2 start ecosystem.config.cjs" -ForegroundColor Red
     exit 1
 }
 Write-Host "  原始行: $targetLine" -ForegroundColor Gray
-if (-not ($targetLine -match '\b(\d+)([smhd])\b')) {
-    Write-Host "  ✗ 找不到 uptime 字段（行里没有 \d+[smhd] 模式）" -ForegroundColor Red
+$cols = @($targetLine -split '[│|]' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+$uptimeCell = $null
+# pm2 list 标准列序：id(0) name(1) namespace(2) version(3) mode(4) pid(5) uptime(6) ...
+if ($cols.Count -ge 7 -and $cols[6] -match '^(\d+)([smhd])$') {
+    $uptimeCell = $cols[6]
+} elseif ($targetLine -match '[│|]\s*(\d+)([smhd])\s*[│|]') {
+    $uptimeCell = "$($matches[1])$($matches[2])"
+}
+if (-not $uptimeCell -or -not ($uptimeCell -match '^(\d+)([smhd])$')) {
+    Write-Host "  ✗ 找不到合法的 uptime 列（行里没有独立 \d+[smhd] 单元格）" -ForegroundColor Red
     exit 1
 }
 $uptimeNum = [int]$matches[1]
 $uptimeUnit = $matches[2]
 Write-Host "  uptime: $uptimeNum$uptimeUnit"
-$reallyRestarted = ($uptimeUnit -eq 's') -or ($uptimeUnit -eq 'm' -and $uptimeNum -eq 0)
+$reallyRestarted = ($uptimeUnit -eq 's' -and $uptimeNum -lt 60) -or ($uptimeUnit -eq 'm' -and $uptimeNum -eq 0)
 if (-not $reallyRestarted) {
     Write-Host "  ✗ 进程未真重启（uptime=$uptimeNum$uptimeUnit >= 1m）" -ForegroundColor Red
     Write-Host "    PM2 restart 失败但 ssh 命令返回 0；这是新位置的'假绿字'风险" -ForegroundColor Red

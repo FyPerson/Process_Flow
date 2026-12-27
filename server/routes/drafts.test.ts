@@ -825,4 +825,213 @@ describe('P4B drafts 路由契约', () => {
     assert.equal(bodyB.staleIgnored, undefined);
     assert.equal(bodyB.revision, 1);
   });
+
+  it('27. 十一审 Codex R1：同客户端连续在途 PUT（A 已推进 rev 但未回包，B 仍带旧 expectedRevision）因果推进不自冲突；中间发生删除或他页写入则拦截', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'same-client-pipelined-cas');
+    const dataA = JSON.stringify({ step: 'A' });
+    const dataB = JSON.stringify({ step: 'B' });
+    const dataC = JSON.stringify({ step: 'C-other-tab' });
+    const dataAStale = JSON.stringify({ step: 'A-after-B-and-C' });
+
+    // A(seq=1, exp=0) 落库 → rev=1, owner=tab_a, owner_start_revision=0
+    const resA = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataA, baseVersion: 1, clientId: 'tab_a', clientSeq: 1, expectedRevision: 0 }),
+    });
+    assert.equal(resA.status, 200);
+    assert.equal(((await resA.json()) as { revision: number }).revision, 1);
+
+    // 响应尚未回到客户端，用户继续编辑并离页发出 B(seq=2, exp=0) → 同端连续归属区间内允许推进至 rev=2
+    const resB = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataB, baseVersion: 1, clientId: 'tab_a', clientSeq: 2, expectedRevision: 0 }),
+    });
+    assert.equal(resB.status, 200);
+    const bodyB = (await resB.json()) as { revision?: number; staleIgnored?: boolean };
+    assert.equal(bodyB.staleIgnored, undefined);
+    assert.equal(bodyB.revision, 2);
+
+    // 若他页 tab_c 基于 rev=2 写入 → rev=3, owner=tab_c, owner_start_revision=2
+    const resC = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataC, baseVersion: 1, clientId: 'tab_c', clientSeq: 1, expectedRevision: 2 }),
+    });
+    assert.equal(resC.status, 200);
+    assert.equal(((await resC.json()) as { revision: number }).revision, 3);
+
+    // 此时 tab_a 再带旧 exp=0 (seq=3) → 归属已中断，必须拦截不覆盖 tab_c
+    const resAStale = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataAStale, baseVersion: 1, clientId: 'tab_a', clientSeq: 3, expectedRevision: 0 }),
+    });
+    assert.equal(resAStale.status, 200);
+    assert.equal(((await resAStale.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+
+    // 删除打断连续归属后，tab_c 也不得再带删除前的旧 exp=2 复活
+    const delC = await fetch(`${baseUrl}/api/canvases/${cid}/draft?clientId=tab_c&clientSeq=2&matchOwnOrExpected=1`, {
+      method: 'DELETE',
+      headers: authHeader(ALICE),
+    });
+    assert.equal(delC.status, 200);
+    const postDelC = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataC, baseVersion: 1, clientId: 'tab_c', clientSeq: 3, expectedRevision: 2 }),
+    });
+    assert.equal(postDelC.status, 200);
+    assert.equal(((await postDelC.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+  });
+
+  it('28. 十一审 Codex R3：跨重载主保存空删推进本用户 minBaseVersion，拦截旧页迟到低版本 PUT，且不误伤其他用户', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'cross-reload-min-base-version');
+    // 将画布发布为公共并升级到 version=2（模拟主版本保存）
+    const pubRes = await fetch(`${baseUrl}/api/canvases/${cid}/publish`, {
+      method: 'POST',
+      headers: jsonHeader(ADMIN),
+      body: JSON.stringify({ published_note: 'for r3' }),
+    });
+    assert.equal(pubRes.status, 200);
+    const saveRes = await fetch(`${baseUrl}/api/canvases/${cid}`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ baseVersion: 1, data: { version: 2, id: 'p', name: 'v2', activeSheetId: 's1', sheets: [{ id: 's1', name: 's1', nodes: [], connectors: [] }] } }),
+    });
+    assert.equal(saveRes.status, 200);
+
+    // 重载后的新页面 tab_reloaded（此时尚无草稿，rev=0）保存主版本后发空删并带 minBaseVersion=2
+    const delEmpty = await fetch(
+      `${baseUrl}/api/canvases/${cid}/draft?clientId=tab_reloaded&clientSeq=1&matchOwnOrExpected=1&minBaseVersion=2`,
+      { method: 'DELETE', headers: authHeader(ALICE) },
+    );
+    assert.equal(delEmpty.status, 200);
+    assert.equal(((await delEmpty.json()) as { revision: number }).revision, 0);
+
+    // 重载前旧页面 tab_before_reload 迟到的 baseVersion=1 PUT → 被 min_base_version=2 拦截，不复活草稿
+    const lateOldPagePut = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: JSON.stringify({ ghost: 'v1' }), baseVersion: 1, clientId: 'tab_before_reload', clientSeq: 1, expectedRevision: 0 }),
+    });
+    assert.equal(lateOldPagePut.status, 200);
+    assert.equal(((await lateOldPagePut.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+
+    const getAlice = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, { headers: authHeader(ALICE) });
+    assert.equal(getAlice.status, 404);
+
+    // 另一位用户 BOB 仍基于 v1 编辑公共画布草稿 → 不受 ALICE 的 min_base_version 影响，正常保存
+    const bobPut = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(BOB),
+      body: JSON.stringify({ data: JSON.stringify({ bob: 'v1' }), baseVersion: 1, clientId: 'tab_bob', clientSeq: 1, expectedRevision: 0 }),
+    });
+    assert.equal(bobPut.status, 200);
+    assert.equal(((await bobPut.json()) as { staleIgnored?: boolean }).staleIgnored, undefined);
+
+    // ALICE 自己基于 v2 的新编辑 → 正常保存
+    const aliceV2Put = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: JSON.stringify({ alice: 'v2' }), baseVersion: 2, clientId: 'tab_clean_v2', clientSeq: 1, expectedRevision: 0 }),
+    });
+    assert.equal(aliceV2Put.status, 200);
+    assert.equal(((await aliceV2Put.json()) as { revision: number }).revision, 1);
+  });
+
+  it('29. 十一审 Codex R4：新协议 PUT 缺 expectedRevision、带戳 DELETE 缺条件参数、非法 minBaseVersion 一律 400 拒绝', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'strict-cas-contract-400');
+
+    const putNoRev = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: JSON.stringify({ a: 1 }), baseVersion: 1, clientId: 'tab_1', clientSeq: 1 }),
+    });
+    assert.equal(putNoRev.status, 400);
+
+    const delNoCond = await fetch(`${baseUrl}/api/canvases/${cid}/draft?clientId=tab_1&clientSeq=1`, {
+      method: 'DELETE',
+      headers: authHeader(ALICE),
+    });
+    assert.equal(delNoCond.status, 400);
+
+    const delTooHighMinVer = await fetch(
+      `${baseUrl}/api/canvases/${cid}/draft?clientId=tab_1&clientSeq=1&matchOwnOrExpected=1&minBaseVersion=999`,
+      { method: 'DELETE', headers: authHeader(ALICE) },
+    );
+    assert.equal(delTooHighMinVer.status, 400);
+  });
+
+  it('30. 十一审 Codex R5：过渡期旧无戳写入递增 revision 使旧弹窗失效；0007 迁移为存量草稿补建 revision=1 并锁定旧端 409', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'legacy-transition-cas');
+    const draftA = JSON.stringify({ v: 'legacy-A' });
+    const draftB = JSON.stringify({ v: 'legacy-B' });
+
+    // 旧端无戳写入 A → revision=1
+    const putA = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: draftA, baseVersion: 1 }),
+    });
+    assert.equal(putA.status, 200);
+    const getA = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, { headers: authHeader(ALICE) });
+    const revA = ((await getA.json()) as { draft: { revision: number } }).draft.revision;
+    assert.equal(revA, 1);
+
+    // 新页面弹窗记录 revA=1 期间，旧端又写入 B → revision 必须递增到 2
+    const putB = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: draftB, baseVersion: 1 }),
+    });
+    assert.equal(putB.status, 200);
+
+    // 新页面用旧 revA=1 放弃或恢复保存 → 必须 staleIgnored 保护未见的 B
+    const delStale = await fetch(
+      `${baseUrl}/api/canvases/${cid}/draft?clientId=tab_new&clientSeq=1&expectedRevision=${revA}`,
+      { method: 'DELETE', headers: authHeader(ALICE) },
+    );
+    assert.equal(delStale.status, 200);
+    assert.equal(((await delStale.json()) as { staleIgnored?: boolean; currentRevision?: number }).staleIgnored, true);
+
+    const getStillB = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, { headers: authHeader(ALICE) });
+    assert.equal(((await getStillB.json()) as { draft: { data: string; revision: number } }).draft.data, draftB);
+
+    // 验证 0007 迁移对存量 drafts 表行补建 revision=1, has_tagged_client=1
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-mig-backfill-'));
+    const dbFile = path.join(tmpDir, 'backfill.db');
+    let migDb: InstanceType<typeof Database> | null = null;
+    try {
+      migDb = new Database(dbFile);
+      migDb.exec(`
+        CREATE TABLE drafts (
+          user_id INTEGER NOT NULL,
+          canvas_id INTEGER NOT NULL,
+          data TEXT NOT NULL,
+          base_version INTEGER NOT NULL,
+          saved_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, canvas_id)
+        );
+        INSERT INTO drafts (user_id, canvas_id, data, base_version, saved_at)
+        VALUES (1, 99, '{"pre":"migration"}', 1, 1700000000000);
+      `);
+      const mig0007 = fs.readFileSync(
+        path.resolve('server/db/migrations/0007_draft_write_watermarks.sql'),
+        'utf-8',
+      );
+      migDb.exec(mig0007);
+      const revRow = migDb
+        .prepare('SELECT revision, owner_client_id, owner_start_revision, has_tagged_client FROM draft_revisions WHERE user_id=1 AND canvas_id=99')
+        .get() as { revision: number; owner_client_id: string | null; owner_start_revision: number; has_tagged_client: number };
+      assert.equal(revRow.revision, 1);
+      assert.equal(revRow.owner_client_id, null);
+      assert.equal(revRow.owner_start_revision, 1);
+      assert.equal(revRow.has_tagged_client, 1);
+    } finally {
+      if (migDb) migDb.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

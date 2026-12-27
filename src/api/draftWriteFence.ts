@@ -1,11 +1,13 @@
-// 客户端草稿唯一实例标识、单调写序号与画布修订号跟踪（十审 Codex R1–R5 + Claude R1–R3）
+// 客户端草稿唯一实例标识、单调写序号与画布修订号跟踪（十一审 Codex R1–R5）
 //
 // 设计：
 // - clientId：每个页面实例在内存中一次性生成的唯一 ID（优先 crypto.randomUUID，零 localStorage 访问，
 //   杜绝双标签页并发初始化撞号与禁存储环境抛 SecurityError）；
 // - clientSeq：同页面实例内严格单调递增，PUT 与 DELETE 共享同一序号空间，供服务端 draft_client_fences 防乱序/防复活；
-// - knownRevision / adoptedRevision：按 canvasId 记录本页已知的服务端权威草稿修订号与已恢复接管的修订号，
-//   供 PUT/DELETE 与服务端 draft_revisions 做严格 CAS。
+// - knownRevision / adoptedRevision：按 canvasId 记录本页已确认的服务端权威草稿修订号与已恢复接管的修订号，
+//   knownRevision 仅通过 GET 404 / 成功 PUT / 成功 DELETE / 用户显式确认恢复或保留更新，
+//   绝不由 stale_conflict 回包静默采纳（防止未查看/未接管即覆盖他页草稿）；
+// - adoptionEpoch：仅在用户通过恢复弹窗明确决策（恢复/放弃/保留）时递增，用于安全解除跨页冲突暂停态。
 
 function createUniqueClientId(): string {
   try {
@@ -22,10 +24,12 @@ function createUniqueClientId(): string {
 const PAGE_CLIENT_ID = createUniqueClientId();
 let monotonicSeq = 0;
 
-// 按画布记录本页已知的服务端权威草稿修订号（来自 GET /draft 200/404 或最近一次成功 PUT/DELETE）
+// 按画布记录本页已确认可基于其写入的服务端权威草稿修订号
 const knownRevisionByCanvas = new Map<number, number>();
 // 按画布记录用户在恢复弹窗中明确点击"恢复"后接管的草稿修订号（用于未发首次 PUT 前直接主保存清理）
 const adoptedRevisionByCanvas = new Map<number, number>();
+// 按画布记录用户显式决策代数（恢复/放弃/保留后递增，通知 autosave 解除跨页冲突阻塞）
+const adoptionEpochByCanvas = new Map<number, number>();
 
 export interface DraftClientStamp {
   clientId: string;
@@ -70,13 +74,23 @@ export function getAdoptedDraftRevision(canvasId: number): number | undefined {
 export function setAdoptedDraftRevision(canvasId: number, revision: number): void {
   adoptedRevisionByCanvas.set(canvasId, revision);
   setKnownDraftRevision(canvasId, revision);
+  bumpDraftAdoptionEpoch(canvasId);
 }
 
 export function clearAdoptedDraftRevision(canvasId: number): void {
   adoptedRevisionByCanvas.delete(canvasId);
 }
 
+export function getDraftAdoptionEpoch(canvasId: number): number {
+  return adoptionEpochByCanvas.get(canvasId) ?? 0;
+}
+
+export function bumpDraftAdoptionEpoch(canvasId: number): void {
+  adoptionEpochByCanvas.set(canvasId, (adoptionEpochByCanvas.get(canvasId) ?? 0) + 1);
+}
+
 export function resetDraftCanvasRevisionsForTesting(): void {
   knownRevisionByCanvas.clear();
   adoptedRevisionByCanvas.clear();
+  adoptionEpochByCanvas.clear();
 }

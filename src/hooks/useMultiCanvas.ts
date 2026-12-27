@@ -27,6 +27,7 @@ import {
 import type { Conflict, MergeReport } from '../api/canvases.types';
 import {
   pauseDraftAutosave,
+  releaseMainSavePause,
   resetDraftAutosaveSnapshot,
 } from './useDraftAutosave';
 import { planMergedSave } from './mergeSavePlan';
@@ -892,17 +893,15 @@ export function useMultiCanvas(
       throw new Error('no canvasId; call createOnServer first');
     }
 
-    // 捕获发请求时的修改序号、草稿删除写戳与已接管草稿修订号（十审 CAS 协议：
-    // 写戳绑定在发起保存的时刻；服务端先推进本端防复活栅栏，再按本端归属或已接管修订号条件清理）
-    const capturedSeq = changeSeqRef.current;
-    const deleteDraftStamp = nextDraftWriteStamp();
-    const adoptedDraftRevision = getAdoptedDraftRevision(capturedCanvasId);
-
+    // 十一审 Codex R7：先进入引用计数暂停态（覆盖整个主保存与草稿清理周期，不受慢保存超时影响），
+    // 再捕获删除写戳与已接管草稿修订号，保证保存期间不会有更高 seq 的草稿 PUT 抢先落库
     saveInFlightRef.current = true;
     setSaving(true);
     setServerError(null);
-    // 阶段 4 codex P4 二审 #3：暂停草稿 PUT 避免与主版本保存竞争 → DELETE 后旧 PUT 复活草稿
-    pauseDraftAutosave(15_000); // 主版本 PUT + DELETE draft 通常 < 5s，留 15s 余量
+    pauseDraftAutosave();
+    const capturedSeq = changeSeqRef.current;
+    const deleteDraftStamp = nextDraftWriteStamp();
+    const adoptedDraftRevision = getAdoptedDraftRevision(capturedCanvasId);
     try {
       const result = await apiSaveCanvas(capturedCanvasId, capturedVersion, current);
       // 身份校验：用户在 PUT 期间可能切到别的 canvas，那回包不应污染当前 canvas 状态
@@ -960,6 +959,7 @@ export function useMultiCanvas(
             const delRes = await apiDeleteDraft(capturedCanvasId, deleteDraftStamp, {
               matchOwnOrExpected: true,
               expectedRevision: adoptedDraftRevision,
+              minBaseVersion: plan.newVersion,
             });
             if (delRes.deleted) {
               if (typeof delRes.revision === 'number') {
@@ -1005,6 +1005,7 @@ export function useMultiCanvas(
         const delRes = await apiDeleteDraft(capturedCanvasId, deleteDraftStamp, {
           matchOwnOrExpected: true,
           expectedRevision: adoptedDraftRevision,
+          minBaseVersion: result.version,
         });
         if (delRes.deleted) {
           if (typeof delRes.revision === 'number') {
@@ -1081,9 +1082,8 @@ export function useMultiCanvas(
       // saving 是本次 operation 自己打开的全局 UI 状态，不按 canvas 身份关 ——
       // saveInFlightRef 已保证全局互斥，唯一的 owner 就是当前这次 save，无条件释放
       setSaving(false);
-      // 阶段 4 P4 三审 medium：不在 finally 无条件 resume；让 pauseUntil 自然过期
-      // 给 DELETE 完成后再到下一轮 tick 留足够缓冲（ resetDraftAutosaveSnapshot 已让 snapshot 重抓基线）
-      // 失败路径同样不 resume——避免与 conflict/error 处理路径下的草稿 PUT 竞争
+      // 十一审 Codex R7：释放引用计数锁并保留 2s 尾缓冲（既覆盖任意慢保存周期，也维持保存结束瞬间的防竞争缓冲）
+      releaseMainSavePause(2000);
     }
   }, []);
 
