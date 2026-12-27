@@ -47,6 +47,15 @@ export function getDraftClientId(canvasId: number): string {
 }
 
 /**
+ * 纯只读校验指定 (canvasId, clientId) 是否仍属于当前活跃画布会话（不触发惰性初始化；十三审 Codex R4）。
+ * 只要经历过离开/重入画布或登录/登出/切换账号，sessionClientIdByCanvas 中的映射已被删除或更换，返回 false，
+ * 防止旧异步 DELETE 回包污染新会话或新账号的修订号缓存。
+ */
+export function isDraftCanvasSessionActive(canvasId: number, clientId: string): boolean {
+  return sessionClientIdByCanvas.get(canvasId) === clientId;
+}
+
+/**
  * 为指定画布开启全新编辑/恢复会话（十二审 Codex R2 + Claude R1）：
  * 生成全新的 clientId 并清空该画布上次访问遗留的 known/adopted 修订号，
  * 强制新会话在 GET /draft 探测完成且用户明确决策前不得复用历史会话授权。

@@ -70,34 +70,56 @@ if (-not (Test-Path $sshExe)) {
     exit 1
 }
 
-# 十二审 Codex R7 + Claude R7：用远端 node 解析 pm2 jlist，只输出纯 ASCII 精简 JSON
-# （规避 PowerShell ConvertFrom-Json 对环境变量大小写重名 key 报错，也彻底摆脱 pm2 list 表格竖线编码脆弱性）
+# 十三审 Codex R6 + Claude R1/R4：调用仓库内零引号脚本 scripts/pm2-state.cjs 解析 pm2 jlist，
+# 既规避 Windows PowerShell 5.1 向原生 ssh.exe 传参时剥离内嵌双引号，也严格区分"探测失败(ok=false)"与"应用确实不存在(ok=true, found=false)"
 function Get-RemotePm2AppState {
-    param([string]$Target, [string]$AppName, [string]$SshBin)
-    $probeJs = "const fs=require('fs');const raw=fs.readFileSync(0,'utf8');const list=JSON.parse(raw);const app=list.find(p=>p&&p.name==='$AppName');if(!app){console.log(JSON.stringify({found:false}));}else{const env=app.pm2_env||{};console.log(JSON.stringify({found:true,pid:app.pid||0,status:env.status||'',pm_uptime:Number(env.pm_uptime||0),restart_time:Number(env.restart_time||0),now:Date.now()}));}"
-    $remoteProbe = "pm2 jlist | node -e `"$probeJs`""
-    $out = & $SshBin $Target $remoteProbe 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        return $null
+    param([string]$Target, [string]$AppName, [string]$ProjectDir, [string]$SshBin)
+    $remoteProbe = "pm2 jlist | node $ProjectDir\scripts\pm2-state.cjs $AppName"
+    $lastErr = ''
+    for ($try = 1; $try -le 3; $try++) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $out = & $SshBin $Target $remoteProbe 2>&1
+            $probeExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($probeExit -eq 0) {
+            $jsonLine = ($out | ForEach-Object { "$_" } | Where-Object { $_ -match '^\s*\{.*\}\s*$' } | Select-Object -Last 1)
+            if ($jsonLine) {
+                try {
+                    $parsed = ($jsonLine | ConvertFrom-Json)
+                    if ($parsed -and $parsed.ok -eq $true) {
+                        return $parsed
+                    }
+                } catch {
+                    $lastErr = "$_"
+                }
+            } else {
+                $lastErr = 'empty or non-JSON probe output'
+            }
+        } else {
+            $lastErr = "ssh/node exit $probeExit"
+        }
+        if ($try -lt 3) {
+            Start-Sleep -Seconds 1
+        }
     }
-    $jsonLine = ($out | Where-Object { $_ -match '^\s*\{.*\}\s*$' } | Select-Object -Last 1)
-    if (-not $jsonLine) {
-        return $null
-    }
-    try {
-        return ($jsonLine | ConvertFrom-Json)
-    } catch {
-        return $null
-    }
+    return [pscustomobject]@{ ok = $false; found = $false; error = $lastErr }
 }
 
 Write-Host ""
 Write-Host "[1.5/5] 记录重启前 PM2 进程基线..." -ForegroundColor Yellow
-$beforePm2 = Get-RemotePm2AppState -Target $SshTarget -AppName $PM2AppName -SshBin $sshExe
-if ($beforePm2 -and $beforePm2.found) {
+$beforePm2 = Get-RemotePm2AppState -Target $SshTarget -AppName $PM2AppName -ProjectDir $ServerProjectDir -SshBin $sshExe
+if (-not $beforePm2 -or $beforePm2.ok -ne $true) {
+    Write-Host "  ✗ 无法读取重启前 PM2 进程基线（$($beforePm2.error)），为防假绿字中止部署" -ForegroundColor Red
+    exit 1
+}
+if ($beforePm2.found) {
     Write-Host "  重启前: pid=$($beforePm2.pid) status=$($beforePm2.status) restart_time=$($beforePm2.restart_time) pm_uptime=$($beforePm2.pm_uptime)" -ForegroundColor Gray
 } else {
-    Write-Host "  重启前: 未检测到已运行的 $PM2AppName 基线（首次启动或刚注册）" -ForegroundColor Gray
+    Write-Host "  重启前: 确认尚未注册 $PM2AppName（首次启动分支）" -ForegroundColor Gray
 }
 
 # 构造远端命令（一次性走完 install + build + restart）
@@ -127,9 +149,9 @@ Start-Sleep -Seconds 3
 # 关键（codex 兜底审 #1 + 十二审 Codex R7 + Claude R7）：所有验证失败必须 exit 1，杜绝假绿字
 Write-Host ""
 Write-Host "[4/5] 验证 PM2 进程已重启..." -ForegroundColor Yellow
-$afterPm2 = Get-RemotePm2AppState -Target $SshTarget -AppName $PM2AppName -SshBin $sshExe
-if (-not $afterPm2 -or -not $afterPm2.found) {
-    Write-Host "  ✗ pm2 jlist 中找不到精确匹配的 $PM2AppName 进程" -ForegroundColor Red
+$afterPm2 = Get-RemotePm2AppState -Target $SshTarget -AppName $PM2AppName -ProjectDir $ServerProjectDir -SshBin $sshExe
+if (-not $afterPm2 -or $afterPm2.ok -ne $true -or -not $afterPm2.found) {
+    Write-Host "  ✗ pm2 jlist 读取失败或找不到精确匹配的 $PM2AppName 进程（$($afterPm2.error)）" -ForegroundColor Red
     Write-Host "    PM2 应用可能未注册或读取失败；尝试：ssh ... pm2 list" -ForegroundColor Red
     exit 1
 }

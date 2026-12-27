@@ -1076,6 +1076,18 @@ describe('P4B drafts 路由契约', () => {
     assert.equal(lateV1.status, 200);
     assert.equal(((await lateV1.json()) as { staleIgnored?: boolean }).staleIgnored, true);
 
+    // 十三审 Codex R1：旧客户端无戳低版本 PUT（baseVersion=1）同样在直接保存后立即被 min_base_version 拦截，不得落库
+    const lateUntaggedV1 = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({
+        data: JSON.stringify({ ghost: 'v1-untagged-legacy' }),
+        baseVersion: 1,
+      }),
+    });
+    assert.equal(lateUntaggedV1.status, 200);
+    assert.equal(((await lateUntaggedV1.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+
     const getAliceAfterDirect = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
       headers: authHeader(ALICE),
     });

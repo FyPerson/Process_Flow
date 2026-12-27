@@ -21,6 +21,7 @@ import {
 import {
   clearAdoptedDraftRevision,
   getAdoptedDraftRevision,
+  isDraftCanvasSessionActive,
   nextDraftWriteStamp,
   setKnownDraftRevision,
 } from '../api/draftWriteFence';
@@ -862,7 +863,7 @@ export function useMultiCanvas(
       });
       setDirty(false);
       setLastSavedAt(Date.now());
-      resetDraftAutosaveSnapshot();
+      resetDraftAutosaveSnapshot(id);
       bumpLoadRevision();
     } catch (err) {
       if (canvasIdRef.current !== id) return;
@@ -961,18 +962,21 @@ export function useMultiCanvas(
               expectedRevision: adoptedDraftRevision,
               minBaseVersion: plan.newVersion,
             });
-            if (delRes.deleted) {
-              if (typeof delRes.revision === 'number') {
-                setKnownDraftRevision(capturedCanvasId, delRes.revision);
+            // 十三审 Codex R4：仅当当前仍属于发起 DELETE 时的画布与账号会话，才允许回写本地修订号缓存
+            if (isDraftCanvasSessionActive(capturedCanvasId, deleteDraftStamp.clientId)) {
+              if (delRes.deleted) {
+                if (typeof delRes.revision === 'number') {
+                  setKnownDraftRevision(capturedCanvasId, delRes.revision);
+                }
+                clearAdoptedDraftRevision(capturedCanvasId);
+              } else if (delRes.staleIgnored) {
+                clearAdoptedDraftRevision(capturedCanvasId);
               }
-              clearAdoptedDraftRevision(capturedCanvasId);
-            } else if (delRes.staleIgnored) {
-              clearAdoptedDraftRevision(capturedCanvasId);
             }
           } catch (delErr) {
             console.warn('[draft] delete after merged save failed', delErr);
           }
-          resetDraftAutosaveSnapshot();
+          resetDraftAutosaveSnapshot(capturedCanvasId);
         } else {
           // plan.action === 'defer'：B 方案保持不变量
           // 编译期保证：plan 这里没有 newVersion/newProjectData 等字段可访问
@@ -1007,19 +1011,22 @@ export function useMultiCanvas(
           expectedRevision: adoptedDraftRevision,
           minBaseVersion: result.version,
         });
-        if (delRes.deleted) {
-          if (typeof delRes.revision === 'number') {
-            setKnownDraftRevision(capturedCanvasId, delRes.revision);
+        // 十三审 Codex R4：仅当当前仍属于发起 DELETE 时的画布与账号会话，才允许回写本地修订号缓存
+        if (isDraftCanvasSessionActive(capturedCanvasId, deleteDraftStamp.clientId)) {
+          if (delRes.deleted) {
+            if (typeof delRes.revision === 'number') {
+              setKnownDraftRevision(capturedCanvasId, delRes.revision);
+            }
+            clearAdoptedDraftRevision(capturedCanvasId);
+          } else if (delRes.staleIgnored) {
+            clearAdoptedDraftRevision(capturedCanvasId);
           }
-          clearAdoptedDraftRevision(capturedCanvasId);
-        } else if (delRes.staleIgnored) {
-          clearAdoptedDraftRevision(capturedCanvasId);
         }
       } catch (delErr) {
         console.warn('[draft] delete after main save failed', delErr);
       }
-      // codex P4 二审 #3：让 useDraftAutosave 下一轮 tick 重抓基线
-      resetDraftAutosaveSnapshot();
+      // codex P4 二审 #3 + 十三审 Claude R5：仅重置本画布的 snapshot 基线
+      resetDraftAutosaveSnapshot(capturedCanvasId);
       return { status: 'saved' };
     } catch (err) {
       // 同样身份校验：旧 canvas 的网络错误不该写到新 canvas state
@@ -1119,7 +1126,7 @@ export function useMultiCanvas(
       setConflict(null);
       setAutoSaveDisabled(false);
       setLastSavedAt(Date.now());
-      resetDraftAutosaveSnapshot();
+      resetDraftAutosaveSnapshot(capturedCanvasId);
       bumpLoadRevision();
     } catch (err) {
       if (canvasIdRef.current !== capturedCanvasId) return;

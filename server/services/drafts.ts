@@ -246,19 +246,20 @@ export function putDraft(input: {
       };
     }
 
+    // 十三审 Codex R1：带戳与无戳兼容写入统一受本用户主版本下界 min_base_version 约束，
+    // 确保主版本保存成功后即便页面立即关闭或 DELETE 丢失，旧客户端迟到的低版本 PUT 亦无法复活过期草稿
+    if (input.baseVersion < minBaseVersion) {
+      return {
+        ok: true as const,
+        savedAt: existing?.saved_at ?? now,
+        staleIgnored: true as const,
+        currentRevision,
+      };
+    }
+
     if (hasStamp) {
       const prevSeq = readClientFenceSeq(db, input.userId, input.canvasId, input.clientId!);
       if (input.clientSeq! <= prevSeq) {
-        return {
-          ok: true as const,
-          savedAt: existing?.saved_at ?? now,
-          staleIgnored: true as const,
-          currentRevision,
-        };
-      }
-
-      // 十一审 Codex R3：本用户在该画布提交更新主版本后，拦截重载前旧页面迟到的低 baseVersion 草稿
-      if (input.baseVersion < minBaseVersion) {
         return {
           ok: true as const,
           savedAt: existing?.saved_at ?? now,

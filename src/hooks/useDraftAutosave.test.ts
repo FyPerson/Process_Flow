@@ -17,9 +17,12 @@ import {
   canonicalizeProject,
   evaluateTickSync,
   evaluateUnloadFlush,
+  getDraftSnapshotResetVersion,
   isDraftAutosavePaused,
+  isMainSaveActive,
   pauseDraftAutosave,
   releaseMainSavePause,
+  resetDraftAutosaveSnapshot,
   resolveDraftWriteOutcome,
   resumeDraftAutosave,
   shouldEagerRebaseline,
@@ -35,6 +38,7 @@ import {
   getAdoptedDraftRevision,
   getDraftClientId,
   getKnownDraftRevision,
+  isDraftCanvasSessionActive,
   nextDraftWriteStamp,
   resetAllDraftClientState,
   resetDraftCanvasRevisionsForTesting,
@@ -717,17 +721,22 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       clearAdoptedDraftRevision(99);
       assert.equal(getAdoptedDraftRevision(99), undefined);
 
-      // 同一 SPA 会话切走并重入画布 99 → 生成新 clientId 且清空上次遗留的修订号缓存
+      // 同一 SPA 会话切走并重入画布 99 → 生成新 clientId 且清空上次遗留的修订号缓存；旧 clientId 会话立即失效（十三审 Codex R4）
+      assert.equal(isDraftCanvasSessionActive(99, firstClientId), true);
       clearDraftCanvasSession(99);
+      assert.equal(isDraftCanvasSessionActive(99, firstClientId), false);
       assert.equal(getKnownDraftRevision(99), undefined);
       const secondClientId = beginDraftCanvasSession(99);
       assert.notEqual(secondClientId, firstClientId);
+      assert.equal(isDraftCanvasSessionActive(99, firstClientId), false);
+      assert.equal(isDraftCanvasSessionActive(99, secondClientId), true);
       assert.equal(getKnownDraftRevision(99), undefined);
 
-      // 登录/登出切换账号 → 清空全部画布缓存，不跨账号污染
+      // 登录/登出切换账号 → 清空全部画布缓存与活跃会话标记，不跨账号污染
       setKnownDraftRevision(99, 7);
       setKnownDraftRevision(100, 4);
       resetAllDraftClientState();
+      assert.equal(isDraftCanvasSessionActive(99, secondClientId), false);
       assert.equal(getKnownDraftRevision(99), undefined);
       assert.equal(getKnownDraftRevision(100), undefined);
     } finally {
@@ -892,18 +901,29 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     }
   });
 
-  it('6. 十二审 Codex R6：按 canvasId 隔离主保存引用计数暂停锁，保存 A 期间绝不误锁画布 B 的定时/离页保存', () => {
+  it('6. 十二/十三审 Codex R6/R5 + Claude R5：按 canvasId 隔离暂停锁与重置号，释放主保存后立即解除离页盲区（仅保留定时尾缓冲）', () => {
     resumeDraftAutosave();
+    assert.equal(isMainSaveActive(10), false);
     assert.equal(isDraftAutosavePaused(10), false);
     assert.equal(isDraftAutosavePaused(20), false);
     pauseDraftAutosave(10);
+    assert.equal(isMainSaveActive(10), true);
     assert.equal(isDraftAutosavePaused(10), true);
     assert.equal(isDraftAutosavePaused(20), false, 'canvas 20 must remain unpaused while saving canvas 10');
     pauseDraftAutosave(10);
-    releaseMainSavePause(10, 0);
-    assert.equal(isDraftAutosavePaused(10), true, 'still held by outer save on canvas 10');
-    releaseMainSavePause(10, 0);
-    assert.equal(isDraftAutosavePaused(10), false);
+    releaseMainSavePause(10, 2000);
+    assert.equal(isMainSaveActive(10), true, 'still held by outer save on canvas 10');
+    releaseMainSavePause(10, 2000);
+    // 主保存已结束：isMainSaveActive=false（离页立即允许按 CAS 保存，无 2s 盲区），但定时 tick 仍受 2s 尾缓冲保护
+    assert.equal(isMainSaveActive(10), false);
+    assert.equal(isDraftAutosavePaused(10), true);
+
+    // 按 canvasId 隔离 resetDraftAutosaveSnapshot：重置 10 不影响 20
+    const before10 = getDraftSnapshotResetVersion(10);
+    const before20 = getDraftSnapshotResetVersion(20);
+    resetDraftAutosaveSnapshot(10);
+    assert.equal(getDraftSnapshotResetVersion(10), before10 + 1);
+    assert.equal(getDraftSnapshotResetVersion(20), before20);
     resumeDraftAutosave();
   });
 });

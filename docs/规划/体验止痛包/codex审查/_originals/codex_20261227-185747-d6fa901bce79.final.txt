@@ -1,0 +1,62 @@
+{
+  "verdict": "reject",
+  "summary": "提交 4a34e49 仍存在 2 项高风险、4 项中风险问题。主保存事务内推进版本下界、按画布隔离暂停锁、清除 stale 快照阻塞等修复已有代码依据，但旧客户端写入仍可绕过版本下界，恢复流程也存在本地草稿丢失窗口。第 12 轮问题尚未全部闭环，不满足本轮上线门禁。本结论仅依据所附材料进行静态审查，不构成生产授权。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "high",
+      "location": "server/services/drafts.ts：advanceDraftMinBaseVersionInTx 与 putDraft 事务中的 hasStamp 分支",
+      "evidence": "advanceDraftMinBaseVersionInTx 新建记录时写入 has_tagged_client=0，更新已有记录时也不改变该标记。putDraft 对 input.baseVersion < minBaseVersion 的检查仅位于 if (hasStamp) 内。PutDraftRequestSchema 仍允许三个写戳字段同时缺省。",
+      "problem": "对于尚未接入带戳写入的用户和画布组合，主保存成功后若页面立即关闭或 DELETE 失败，旧客户端迟到的无戳低版本 PUT 仍能通过校验并写入 drafts，重新生成已经过期的草稿。第 12 轮 R1 所针对的非原子窗口在兼容旧客户端的路径上仍然存在。",
+      "suggestion": "将主版本下界检查移至带戳与无戳写入共用的事务路径，或在主保存事务内同步禁止后续无戳写入。补充直接保存、合并保存后不发送 DELETE，旧客户端无戳低版本 PUT 均不能落库的回归测试。"
+    },
+    {
+      "id": "R2",
+      "severity": "high",
+      "location": "src/hooks/useDraftRecovery.ts：handleDiscard、recoveryInfo、handleRestore",
+      "evidence": "handleDiscard 在调用 apiDeleteDraft 前立即执行 setServerDraft(null)，但没有将 serverProbeDone 置为 false。此时 recoveryInfo 已可展示 legacyDraft。若 DELETE 返回 staleIgnored，代码还会异步重新 GET 服务端草稿。恢复本地草稿时则立即删除 saved-flow-data。",
+      "problem": "服务端草稿和本地旧草稿同时存在时，用户点击放弃服务端草稿后，可以在 DELETE 尚未完成时恢复本地草稿并删除其存储副本。若其他标签页已更新服务端草稿，随后重新 GET 会再次弹出服务端恢复框。用户再恢复服务端草稿即可覆盖刚恢复的本地内容，而本地原件已经删除。第 12 轮 R3 的数据丢失场景仍可通过放弃后的异步复查路径触发。",
+      "suggestion": "将条件删除及其 staleIgnored 后的重新探测纳入统一的恢复流程状态。在删除得到确认或重新探测完成前禁止展示和操作 legacyDraft。删除失败时保留可重试的服务端决策入口，并补充延迟 DELETE、跨页更新和本地草稿共存的时序测试。"
+    },
+    {
+      "id": "R3",
+      "severity": "medium",
+      "location": "src/hooks/useDraftRecovery.ts：服务端探测 effect 的 catch/finally；src/hooks/useDraftAutosave.ts：tick 中 expectedRevision 未知时的探测分支",
+      "evidence": "恢复探测遇到非 404 错误时仅记录警告，finally 仍执行 setServerProbeDone(true)。后续自动保存探测若取得已有草稿，只设置 draftConflictBlockedRef.current=true 和 failed，没有将取得的草稿交回恢复弹窗。",
+      "problem": "首次 GET 暂时失败后，本地旧草稿仍会被放行。若网络恢复后自动保存发现服务端已有草稿，当前画布将进入持续阻塞状态，用户没有对应的恢复或放弃入口。此时已恢复的本地旧草稿可能已经清除存储副本，后续编辑也无法自动保存。",
+      "suggestion": "区分探测成功、确认无草稿、探测失败和等待决策等状态。非 404 错误保留重试入口，自动保存补探测命中已有草稿时通知恢复流程展示最新记录。仅在明确收到 no_draft 及有效 revision 时建立无草稿基线。"
+    },
+    {
+      "id": "R4",
+      "severity": "medium",
+      "location": "src/hooks/useMultiCanvas.ts：959–971、1005–1017 附近两条主保存成功分支；src/api/draftWriteFence.ts：setKnownDraftRevision、clearAdoptedDraftRevision",
+      "evidence": "两条主保存成功分支在 await apiDeleteDraft 返回后，均直接按 capturedCanvasId 更新 knownRevision 或清除 adoptedRevision。写戳虽然预先捕获，但回包处理没有比对当前会话 clientId。beginDraftCanvasSession 和 resetAllDraftClientState 仅清空已有缓存，无法阻止旧异步回包再次写入。",
+      "problem": "旧会话的 DELETE 回包若在同画布重入或账号切换后到达，仍可写入新会话的修订号缓存，或清除新会话刚刚接管的修订号。尤其不同账号的修订号独立计数，旧账号较大的修订号还会因 setKnownDraftRevision 只接受递增值而阻止新账号登记正确的较小修订号，造成后续自动保存冲突。",
+      "suggestion": "增加不触发惰性初始化的会话有效性检查。仅当当前画布会话标识仍等于 deleteDraftStamp.clientId，且认证会话仍一致时，才允许处理 DELETE 回包对本地缓存的修改。补充旧 DELETE 延迟返回期间重入同画布、切换账号的测试。"
+    },
+    {
+      "id": "R5",
+      "severity": "medium",
+      "location": "src/hooks/useMultiCanvas.ts：1085 附近 finally；src/hooks/useDraftAutosave.ts：releaseMainSavePause、evaluateUnloadFlush",
+      "evidence": "主保存结束后无论成功或失败均调用 releaseMainSavePause(capturedCanvasId, 2000)。evaluateUnloadFlush 在 paused 为 true 时直接返回 skip，发生在检查 dirty、resetPending 和快照变化之前。",
+      "problem": "主保存已经结束后仍存在固定两秒离页盲区。用户在保存成功后立即产生新编辑并关闭页面，或者主保存失败后立即离页，即使草稿体积符合 keepalive 限制且修订号已知，也不会尝试离页保存，且该跳过分支没有失败提示。",
+      "suggestion": "区分主保存实际在途状态与结束后的定时器缓冲。主保存结束并完成必要的修订号协调后，允许包含新编辑的离页请求按 CAS 规则发送。补充保存成功后立即编辑离页、保存失败后立即离页的测试。"
+    },
+    {
+      "id": "R6",
+      "severity": "medium",
+      "location": "scripts/deploy.ps1：Get-RemotePm2AppState、重启前基线采集及 $stateAdvanced 判定",
+      "evidence": "SSH 执行失败、未取得 JSON 或 JSON 解析失败时，Get-RemotePm2AppState 均返回 $null。重启前处理将 $null 与 found=false 合并，后续 $stateAdvanced 默认设为 $true，仅在 $beforePm2.found 成立时才比较重启前后字段。",
+      "problem": "基线采集失败会被当作首次启动处理。若已有进程刚刚启动不足 60 秒，而本次 restart 实际未生效，后置检查仍可能凭 online、正 PID 和短 uptime 通过，继续产生部署成功的误报。第 12 轮 R7 的重启前后对比没有覆盖基线读取异常。",
+      "suggestion": "明确区分探测失败与成功探测后确认应用不存在。基线读取失败时进行有限重试，仍失败则退出非零。仅在明确返回 found=false 时允许走首次启动分支。增加基线读取失败、后置进程仍为近期启动旧进程的反例验证。"
+    }
+  ],
+  "unverified_checks": [
+    "未运行任何命令、测试、构建、浏览器操作或部署操作。材料中的 868 项测试及 8 项 E2E 通过记录均为送审方陈述，未独立复验。",
+    "未提供完整提交差异及测试源码，无法确认全部改动范围，以及现有测试是否覆盖上述异步时序和旧客户端兼容路径。",
+    "未提供 useMultiCanvas 完整实现、恢复与自动保存 hook 的实际调用组件及认证请求实现，无法完整核验切换账号、主保存和画布重入的端到端交互。",
+    "DraftSandbox 仅提供 SPA 路由守卫相关差异，缺少无障碍实现、flushPendingSave 完整逻辑及浏览器原生离页处理，无法确认 #40/#41 全部闭环。",
+    "部署脚本未提供健康探活重试部分及完整远端执行流程，无法确认重试次数、超时、最终失败退出码和真实 PM2 环境行为。",
+    "未提供同一提交的本轮 Claude 独立审核结果，无法判断双外审门禁整体状态。"
+  ]
+}
