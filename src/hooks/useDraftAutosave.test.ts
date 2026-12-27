@@ -17,10 +17,12 @@ import {
   canonicalizeProject,
   evaluateTickSync,
   evaluateUnloadFlush,
+  shouldEagerRebaseline,
   type DraftWriteCommitCheckInput,
   type TickSyncInput,
   type UnloadFlushInput,
 } from './useDraftAutosave';
+import { buildPutDraftPayloadString } from '../api/canvases';
 import { deepEqualStorageNodes } from './useMultiCanvas';
 import { loadDraft, serializeDraftBusinessSnapshot } from '../pages/DraftSandbox/persistence';
 import type { MultiCanvasProject } from '../types/flow';
@@ -568,6 +570,18 @@ describe('serializeDraftBusinessSnapshot & loadDraft (三审 Codex R4 + 四审 C
       );
       assert.equal(loadDraft(), null);
 
+      // 非字符串 label（如对象）同样视为损坏，防止 DraftNode 渲染崩溃（五审 Claude R5）
+      store.set(
+        'business-flow:draft-sandbox:v1',
+        JSON.stringify({
+          version: 1,
+          nodes: [{ id: 'n1', type: 'step', position: { x: 0, y: 0 }, data: { label: { bad: 1 } } }],
+          edges: [],
+          updatedAt: 1,
+        }),
+      );
+      assert.equal(loadDraft(), null);
+
       // 直接喂入异常数组也不得在渲染期抛异常
       assert.equal(
         serializeDraftBusinessSnapshot(
@@ -583,6 +597,79 @@ describe('serializeDraftBusinessSnapshot & loadDraft (三审 Codex R4 + 四审 C
         (globalThis as Record<string, unknown>).localStorage = prevStorage;
       }
     }
+  });
+});
+
+describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5 + Claude R1)', () => {
+  it('1. 仅明确 resetPending 或干净首次挂载（无未知草稿且无在途写入）允许 eager baseline；失败后未知态禁止误清', () => {
+    assert.equal(
+      shouldEagerRebaseline({
+        dirty: false,
+        resetPending: false,
+        lastSnapshot: null,
+        hasDraftOnServer: false,
+        hasInflightWrite: false,
+      }),
+      true,
+    );
+    // 普通失败后 lastSnapshot=null, hasDraftOnServer=true → 无 resetPending 时禁止重建基线清标记
+    assert.equal(
+      shouldEagerRebaseline({
+        dirty: false,
+        resetPending: false,
+        lastSnapshot: null,
+        hasDraftOnServer: true,
+        hasInflightWrite: false,
+      }),
+      false,
+    );
+    // 有在途写入时禁止抢跑重建基线
+    assert.equal(
+      shouldEagerRebaseline({
+        dirty: false,
+        resetPending: false,
+        lastSnapshot: null,
+        hasDraftOnServer: false,
+        hasInflightWrite: true,
+      }),
+      false,
+    );
+    // 明确主版本保存 resetPending 且 !dirty → 允许重置基线
+    assert.equal(
+      shouldEagerRebaseline({
+        dirty: false,
+        resetPending: true,
+        lastSnapshot: null,
+        hasDraftOnServer: true,
+        hasInflightWrite: true,
+      }),
+      true,
+    );
+  });
+
+  it('2. 含大量引号/反斜杠的快照原始字节 <60KB，经实际请求体双重转义后超 60KB → 准确命中 too_large（五审 Codex R5）', () => {
+    const rawSnapshot = JSON.stringify({ quoteHeavy: '"\\'.repeat(12_000) });
+    const rawBytes = Buffer.byteLength(rawSnapshot, 'utf-8');
+    const wirePayload = buildPutDraftPayloadString({
+      data: rawSnapshot,
+      baseVersion: 3,
+      clientGen: 1735290000001,
+      clientSeq: 4,
+    });
+    const wireBytes = Buffer.byteLength(wirePayload, 'utf-8');
+    assert.ok(rawBytes > 40_000 && rawBytes < 60 * 1024, `rawBytes=${rawBytes} should be under 60KB`);
+    assert.ok(wireBytes > 60 * 1024, `wireBytes=${wireBytes} should exceed 60KB after JSON escaping`);
+
+    const decision = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: rawSnapshot,
+        dirty: true,
+        bytes: wireBytes,
+        maxBytes: 60 * 1024,
+      }),
+    );
+    assert.deepEqual(decision, { action: 'too_large' });
   });
 });
 

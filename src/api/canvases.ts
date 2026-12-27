@@ -3,6 +3,7 @@
 
 import type { MultiCanvasProject } from '../types/flow.ts';
 import type { Conflict, SaveCanvasResultClient } from './canvases.types.ts';
+import { nextDraftWriteStamp } from './draftWriteFence';
 
 const TOKEN_KEY = 'business-flow:jwt';
 
@@ -293,9 +294,29 @@ export async function getDraft(canvasId: number): Promise<DraftPayload> {
   return r.draft;
 }
 
+/** 序列化 PUT /draft 实际发送的 JSON 请求体（五审 Codex R5：供离页 keepalive 60KB 字节校验复用） */
+export function buildPutDraftPayloadString(input: {
+  data: string;
+  baseVersion: number;
+  clientGen?: number;
+  clientSeq?: number;
+}): string {
+  const payload: {
+    data: string;
+    baseVersion: number;
+    clientGen?: number;
+    clientSeq?: number;
+  } = { data: input.data, baseVersion: input.baseVersion };
+  if (input.clientGen !== undefined && input.clientSeq !== undefined) {
+    payload.clientGen = input.clientGen;
+    payload.clientSeq = input.clientSeq;
+  }
+  return JSON.stringify(payload);
+}
+
 /** 上传草稿；413 too large / 429 quota 通过 ApiError 抛出。
  *  keepalive=true 在 visibilitychange/pagehide 兜底场景下使用（判断点 5）。
- *  四审 Codex R1：透传可选 clientSessionId/clientSeq 供服务端事务内拦截乱序旧写，并支持 signal 取消被取代的普通 tick。 */
+ *  五审 Codex R1：透传跨重载单调 clientGen/clientSeq 供服务端事务内拦截乱序旧写，并支持 signal 取消被取代的普通 tick。 */
 export async function putDraft(
   canvasId: number,
   data: string,
@@ -303,34 +324,33 @@ export async function putDraft(
   options?: {
     keepalive?: boolean;
     signal?: AbortSignal;
-    clientSessionId?: string;
+    clientGen?: number;
     clientSeq?: number;
   },
 ): Promise<{ ok: true; savedAt: number; staleIgnored?: boolean }> {
-  const payload: {
-    data: string;
-    baseVersion: number;
-    clientSessionId?: string;
-    clientSeq?: number;
-  } = { data, baseVersion };
-  if (options?.clientSessionId !== undefined && options?.clientSeq !== undefined) {
-    payload.clientSessionId = options.clientSessionId;
-    payload.clientSeq = options.clientSeq;
-  }
   return apiFetch<{ ok: true; savedAt: number; staleIgnored?: boolean }>(
     `/api/canvases/${canvasId}/draft`,
     {
       method: 'PUT',
-      body: JSON.stringify(payload),
+      body: buildPutDraftPayloadString({
+        data,
+        baseVersion,
+        clientGen: options?.clientGen,
+        clientSeq: options?.clientSeq,
+      }),
       keepalive: options?.keepalive,
       signal: options?.signal,
     },
   );
 }
 
-/** 删草稿（幂等） */
+/** 删草稿（幂等；自动携带递增写代次/序号推进服务端防复活栅栏） */
 export async function deleteDraft(canvasId: number): Promise<void> {
-  await apiFetch<{ ok: true }>(`/api/canvases/${canvasId}/draft`, {
-    method: 'DELETE',
-  });
+  const { clientGen, clientSeq } = nextDraftWriteStamp();
+  await apiFetch<{ ok: true }>(
+    `/api/canvases/${canvasId}/draft?clientGen=${clientGen}&clientSeq=${clientSeq}`,
+    {
+      method: 'DELETE',
+    },
+  );
 }

@@ -39,7 +39,7 @@ import { signToken } from '../middleware/auth.ts';
 import { canvasesRouter } from './canvases.ts';
 import { draftsRouter } from './drafts.ts';
 import { hashPassword } from '../utils/password.ts';
-import { DRAFT_QUOTA_PER_USER } from '../services/drafts.ts';
+import { DRAFT_QUOTA_PER_USER, resetDraftWatermarksForTesting } from '../services/drafts.ts';
 import type { UserPublic } from '../types/user.ts';
 
 const __filename = url.fileURLToPath(import.meta.url);
@@ -73,6 +73,7 @@ beforeEach(async () => {
     db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8'));
   }
   setDbForTesting(db);
+  resetDraftWatermarksForTesting();
 
   const fixedHash = await hashPassword('test_password_8plus');
   const userStmt = db.prepare(
@@ -416,17 +417,16 @@ describe('P4B drafts 路由契约', () => {
     assert.equal(adminBody.draft.data, adminData);
   });
 
-  it('18. 同会话乱序 PUT（先到 seq=2 的 B，晚到 seq=1 的 A）→ 服务端事务内忽略旧序号，最终保留 B（四审 Codex R1）', async () => {
+  it('18. 同代次乱序 PUT（先到 seq=2 的 B，晚到 seq=1 的 A）→ 服务端事务内忽略旧序号，最终保留 B', async () => {
     const cid = await createPrivateCanvas(ALICE, 'seq-order');
     const dataA = JSON.stringify({ snapshot: 'A' });
     const dataB = JSON.stringify({ snapshot: 'B' });
     const dataC = JSON.stringify({ snapshot: 'C' });
-    const sid = 'ds_test_session_order';
 
     const resB = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
       method: 'PUT',
       headers: jsonHeader(ALICE),
-      body: JSON.stringify({ data: dataB, baseVersion: 1, clientSessionId: sid, clientSeq: 2 }),
+      body: JSON.stringify({ data: dataB, baseVersion: 1, clientGen: 100, clientSeq: 2 }),
     });
     assert.equal(resB.status, 200);
     const bodyB = (await resB.json()) as { ok: boolean; staleIgnored?: boolean };
@@ -437,7 +437,7 @@ describe('P4B drafts 路由契约', () => {
     const resLateA = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
       method: 'PUT',
       headers: jsonHeader(ALICE),
-      body: JSON.stringify({ data: dataA, baseVersion: 1, clientSessionId: sid, clientSeq: 1 }),
+      body: JSON.stringify({ data: dataA, baseVersion: 1, clientGen: 100, clientSeq: 1 }),
     });
     assert.equal(resLateA.status, 200);
     const bodyLateA = (await resLateA.json()) as { ok: boolean; staleIgnored?: boolean };
@@ -453,7 +453,7 @@ describe('P4B drafts 路由契约', () => {
     const resC = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
       method: 'PUT',
       headers: jsonHeader(ALICE),
-      body: JSON.stringify({ data: dataC, baseVersion: 1, clientSessionId: sid, clientSeq: 3 }),
+      body: JSON.stringify({ data: dataC, baseVersion: 1, clientGen: 100, clientSeq: 3 }),
     });
     assert.equal(resC.status, 200);
     const getAfterC = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
@@ -461,5 +461,74 @@ describe('P4B drafts 路由契约', () => {
     });
     const afterC = (await getAfterC.json()) as { draft: { data: string } };
     assert.equal(afterC.draft.data, dataC);
+  });
+
+  it('19. 跨页面重载乱序 PUT（新页 gen=200 先落 B，旧页延迟 keepalive gen=100 后到 A）→ 忽略旧代次保留 B（五审 Codex R1）', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'cross-reload');
+    const dataOld = JSON.stringify({ from: 'old-tab' });
+    const dataNew = JSON.stringify({ from: 'reloaded-tab' });
+
+    const resNew = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataNew, baseVersion: 1, clientGen: 200, clientSeq: 1 }),
+    });
+    assert.equal(resNew.status, 200);
+
+    const resOld = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataOld, baseVersion: 1, clientGen: 100, clientSeq: 99 }),
+    });
+    assert.equal(resOld.status, 200);
+    const bodyOld = (await resOld.json()) as { ok: boolean; staleIgnored?: boolean };
+    assert.equal(bodyOld.staleIgnored, true);
+
+    const getRes = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      headers: authHeader(ALICE),
+    });
+    const body = (await getRes.json()) as { draft: { data: string } };
+    assert.equal(body.draft.data, dataNew);
+  });
+
+  it('20. 主版本保存 DELETE 推进水位后，更早发出的在途 PUT 晚到不得复活已删草稿，新写正常放行（五审 Codex R1）', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'delete-fence');
+    const staleData = JSON.stringify({ snapshot: 'stale-before-save' });
+    const freshData = JSON.stringify({ snapshot: 'fresh-after-save' });
+
+    const delRes = await fetch(`${baseUrl}/api/canvases/${cid}/draft?clientGen=200&clientSeq=2`, {
+      method: 'DELETE',
+      headers: authHeader(ALICE),
+    });
+    assert.equal(delRes.status, 200);
+
+    // 晚到的旧 PUT (gen=200, seq=1) 被防复活水位拦截
+    const stalePut = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: staleData, baseVersion: 1, clientGen: 200, clientSeq: 1 }),
+    });
+    assert.equal(stalePut.status, 200);
+    const staleBody = (await stalePut.json()) as { ok: boolean; staleIgnored?: boolean };
+    assert.equal(staleBody.staleIgnored, true);
+
+    const getAfterStale = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      headers: authHeader(ALICE),
+    });
+    assert.equal(getAfterStale.status, 404, 'stale PUT must not resurrect deleted draft');
+
+    // 保存后的新编辑 (gen=200, seq=3) 正常落库
+    const freshPut = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: freshData, baseVersion: 2, clientGen: 200, clientSeq: 3 }),
+    });
+    assert.equal(freshPut.status, 200);
+    const getAfterFresh = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      headers: authHeader(ALICE),
+    });
+    assert.equal(getAfterFresh.status, 200);
+    const freshBody = (await getAfterFresh.json()) as { draft: { data: string } };
+    assert.equal(freshBody.draft.data, freshData);
   });
 });

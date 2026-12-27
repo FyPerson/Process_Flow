@@ -13,15 +13,15 @@ export const PutDraftRequestSchema = z
   .object({
     data: z.string().min(1), // JSON 字符串，至少 1 字节
     baseVersion: z.number().int().nonnegative(),
-    // 四审 Codex R1：可选客户端会话标识与单调写序号（向后兼容旧调用方），
-    // 防止同画布并发 tick/unload 请求乱序到达服务端时旧写入覆盖新写入
-    clientSessionId: z.string().min(1).max(64).optional(),
-    clientSeq: z.number().int().positive().optional(),
+    // 五审 Codex R1：可选跨重载单调写代次与写序号（向后兼容旧调用方，零表迁移），
+    // 服务端按 (userId, canvasId) 维护高水位，在 SQLite 事务内原子拦截同会话/跨重载/DELETE 后乱序旧写
+    clientGen: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    clientSeq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict()
   .refine(
-    (v) => (v.clientSessionId === undefined) === (v.clientSeq === undefined),
-    { message: 'clientSessionId and clientSeq must be provided together' },
+    (v) => (v.clientGen === undefined) === (v.clientSeq === undefined),
+    { message: 'clientGen and clientSeq must be provided together' },
   );
 
 export type PutDraftRequest = z.infer<typeof PutDraftRequestSchema>;

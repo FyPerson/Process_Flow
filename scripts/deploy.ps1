@@ -163,16 +163,16 @@ if ($healthLastErr -or -not $health) {
     Write-Host "  ✗ health 探活失败（已尝试 $attemptsTried/$maxHealthAttempts 次）: $reason" -ForegroundColor Red
     exit 1
 }
-if (-not $health.ok) {
-    Write-Host "  ✗ health.ok != true" -ForegroundColor Red
+if ($health.ok -isnot [bool] -or $health.ok -ne $true) {
+    Write-Host "  ✗ health.ok != true（实际类型/值：$($health.ok)）" -ForegroundColor Red
     exit 1
 }
 if ($health.mode -ne 'production') {
     Write-Host "  ✗ health.mode='$($health.mode)' 不是 production（PM2 ecosystem.config.cjs 没生效？）" -ForegroundColor Red
     exit 1
 }
-if (-not $health.dbWritable) {
-    Write-Host "  ✗ health.dbWritable != true（数据库异常）" -ForegroundColor Red
+if ($health.dbWritable -isnot [bool] -or $health.dbWritable -ne $true) {
+    Write-Host "  ✗ health.dbWritable != true（数据库异常，实际类型/值：$($health.dbWritable)）" -ForegroundColor Red
     exit 1
 }
 Write-Host "  ✓ health OK: mode=$($health.mode) version=$($health.version) dbWritable=$($health.dbWritable)" -ForegroundColor Green

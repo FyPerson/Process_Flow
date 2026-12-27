@@ -13,7 +13,8 @@
 // - 配额/超大错误不重试（避免刷屏）：状态切到 too_large/quota 后，定时器跳过 PUT 直到 data 变化重新进入 saving
 
 import { useEffect, useRef, useState } from 'react';
-import { putDraft, type ApiError } from '../api/canvases';
+import { buildPutDraftPayloadString, putDraft, type ApiError } from '../api/canvases';
+import { nextDraftWriteStamp, peekNextDraftWriteStamp } from '../api/draftWriteFence';
 import type { MultiCanvasProject, CanvasSheet, FlowConnector } from '../types/flow';
 
 const DRAFT_AUTOSAVE_INTERVAL_MS = 30_000;
@@ -30,9 +31,14 @@ const KEEPALIVE_PAYLOAD_MAX_BYTES = 60 * 1024; // 60KB 留 4KB 余量给 headers
 // ===========================================================================
 
 const moduleScopedPauseUntilRef = { current: 0 };
+// 五审 Claude R3：主版本保存暂停草稿期间主动取消在途普通 tick，缩小与 DELETE draft 竞争窗口
+const activeTickAbortCallbacks = new Set<() => void>();
 
 export function pauseDraftAutosave(durationMs = 5000): void {
   moduleScopedPauseUntilRef.current = Date.now() + durationMs;
+  for (const abortFn of activeTickAbortCallbacks) {
+    abortFn();
+  }
 }
 
 export function resumeDraftAutosave(): void {
@@ -101,6 +107,24 @@ export function canCommitDraftWrite(input: DraftWriteCommitCheckInput): boolean 
     input.capturedBaseVersion === input.currentBaseVersion &&
     input.capturedResetVersion === input.currentResetVersion
   );
+}
+
+/**
+ * 判断画布干净状态下是否允许立即抓拍基线（五审 Codex R2 + Claude R1）：
+ * - 明确 resetPending（主版本保存/重载）且 !dirty：允许重抓基线并清理状态；
+ * - 无 resetPending 时：仅在首次未抓基线、服务端不存在未知草稿且无在途写入时允许，
+ *   防止普通写入失败（lastSnapshot=null, hasDraftOnServer=true）后被 eager baseline 误清除而跳过补发。
+ */
+export function shouldEagerRebaseline(input: {
+  dirty: boolean;
+  resetPending: boolean;
+  lastSnapshot: string | null;
+  hasDraftOnServer: boolean;
+  hasInflightWrite: boolean;
+}): boolean {
+  if (input.dirty) return false;
+  if (input.resetPending) return true;
+  return input.lastSnapshot === null && !input.hasDraftOnServer && !input.hasInflightWrite;
 }
 
 export interface UnloadFlushInput {
@@ -304,21 +328,16 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
 
   type ActiveDraftWrite = { seq: number; key: string };
 
-  // 四审 Codex R1：每个 hook 实例唯一会话标识，配合单调递增 writeSeqRef 传给服务端，
-  // 服务端在 SQLite 事务内原子拒绝旧序号乱序写入，客户端同时用 AbortController 取消被取代的普通 tick
-  const clientSessionIdRef = useRef<string>(
-    `ds_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
-  );
   const tickAbortRef = useRef<AbortController | null>(null);
   // 上次成功 PUT 或刚加载时的 canonical 字符串（用于 diff）
   const lastSnapshotRef = useRef<string | null>(null);
-  // 三/四审 Codex R1–R3：用带 seq + key 的结构化在途记录取代粗粒度布尔 inflightRef 与裸去重键；
+  // 三/四/五审 Codex R1–R3：用带 seq + key 的结构化在途记录取代粗粒度布尔 inflightRef 与裸去重键；
   // 每条记录只由持有对应 seq 的请求在 finally 释放，且仅当拥有当前有效 seq 时才允许去重
   const inflightTickRef = useRef<ActiveDraftWrite | null>(null);
   const inflightUnloadRef = useRef<ActiveDraftWrite | null>(null);
   const latestInflightWriteRef = useRef<ActiveDraftWrite | null>(null);
-  // 双外审 Codex R1/R2：单调递增写序号（tick / unload PUT / rebaseline / 切画布均递增），
-  // 同时传给服务端拦截乱序落库，并在客户端拦截乱序或跨版本回包
+  // 本地单调递增写序号（与 draftWriteFence 的跨重载 clientGen/clientSeq 配合，
+  // 既在服务端事务内拦截同会话/跨重载/DELETE 后乱序旧写，也在客户端拦截过期回包）
   const writeSeqRef = useRef(0);
   // 双外审 Claude R2：标记当前画布本会话内是否曾实际写入过服务端草稿（或失败后服务端状态未知）
   const hasDraftOnServerRef = useRef(false);
@@ -351,10 +370,10 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
   // ---- canvasId 变化时重置 snapshot 基线（codex P4 二审 #5 + 外审 R1：必须排在 eager baseline 之前）----
   // 切画布不依赖组件 unmount——直接代码保护，避免用旧画布 snapshot 与新画布比导致
   // 写入"初始草稿"；排在 eager baseline 之前，避免同次提交中先抓新基线再被清成 null
+  // 五审 Claude R4：切画布不强制 abort 旧画布在途 tick（cancelled/seq 已阻止其污染新画布状态）
   useEffect(() => {
     if (lastCanvasIdRef.current !== canvasId) {
       lastCanvasIdRef.current = canvasId;
-      tickAbortRef.current?.abort();
       tickAbortRef.current = null;
       writeSeqRef.current += 1;
       lastSnapshotRef.current = null;
@@ -367,14 +386,24 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     }
   }, [canvasId]);
 
-  // ---- 债务 #44：画布干净加载完成或主版本刚保存完毕时立即抓拍基线（不等首个 30s tick）----
+  // ---- 债务 #44 + 五审 Codex R2 / Claude R1：画布干净加载完成或主版本刚保存完毕时立即抓拍基线 ----
   useEffect(() => {
     if (!enabled || canvasId === null || project === null || baseVersion === null) return;
     const resetPending =
       lastSeenResetVersionRef.current !== moduleScopedSnapshotResetVersion.current;
-    if (!dirty && (lastSnapshotRef.current === null || resetPending)) {
-      tickAbortRef.current?.abort();
-      tickAbortRef.current = null;
+    if (
+      shouldEagerRebaseline({
+        dirty,
+        resetPending,
+        lastSnapshot: lastSnapshotRef.current,
+        hasDraftOnServer: hasDraftOnServerRef.current,
+        hasInflightWrite: latestInflightWriteRef.current !== null,
+      })
+    ) {
+      if (resetPending) {
+        tickAbortRef.current?.abort();
+        tickAbortRef.current = null;
+      }
       writeSeqRef.current += 1;
       lastSnapshotRef.current = canonicalizeProject(project);
       lastSeenResetVersionRef.current = moduleScopedSnapshotResetVersion.current;
@@ -414,7 +443,6 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
   useEffect(() => {
     if (!enabled) {
       setStatus('idle');
-      tickAbortRef.current?.abort();
       tickAbortRef.current = null;
       writeSeqRef.current += 1;
       lastSnapshotRef.current = null;
@@ -432,6 +460,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     }
 
     let cancelled = false;
+    const abortActiveTick = () => {
+      tickAbortRef.current?.abort();
+      tickAbortRef.current = null;
+    };
+    activeTickAbortCallbacks.add(abortActiveTick);
 
     const tick = async () => {
       if (cancelled) return;
@@ -504,7 +537,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         hasDraftOnServerRef.current = false;
       }
 
-      // snapshot 变化或 reset 消费 → 清旧阻塞与被取代的旧卸载去重记录，签发新写序号
+      // snapshot 变化或 reset 消费 → 清旧阻塞与被取代的旧卸载去重记录，签发新写序号与跨重载令牌
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
       inflightUnloadRef.current = null;
@@ -513,6 +546,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       tickAbortRef.current = abortController;
       const capturedResetVersion = moduleScopedSnapshotResetVersion.current;
       const capturedSeq = ++writeSeqRef.current;
+      const writeStamp = nextDraftWriteStamp();
       const activeWrite: ActiveDraftWrite = { seq: capturedSeq, key: currentFlushKey };
       inflightTickRef.current = activeWrite;
       latestInflightWriteRef.current = activeWrite;
@@ -520,8 +554,8 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       try {
         await putDraft(cid, snapshot, bv, {
           signal: abortController.signal,
-          clientSessionId: clientSessionIdRef.current,
-          clientSeq: capturedSeq,
+          clientGen: writeStamp.clientGen,
+          clientSeq: writeStamp.clientSeq,
         });
         const contextStillCurrent = canCommitDraftWrite({
           cancelled,
@@ -616,13 +650,26 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
 
     const timer = setInterval(tick, DRAFT_AUTOSAVE_INTERVAL_MS);
 
-    // ---- 卸载兜底（codex P4 二/三审 + 债务 #44 + 四审 Codex R1–R3 / Claude R1–R3）----
+    // ---- 卸载兜底（codex P4 二/三审 + 债务 #44 + 五审 Codex R1–R5 / Claude R1–R4）----
     const flushOnUnload = () => {
       const cur = projectRef.current;
       const cid = canvasIdRef.current;
       const bv = baseVersionRef.current;
       const snapshot = cur !== null ? canonicalizeProject(cur) : '';
-      const bytes = cur !== null ? new Blob([snapshot]).size : 0;
+      // 五审 Codex R5：按实际发送的 JSON 请求体（含双重转义与 clientGen/clientSeq）精确计算 UTF-8 字节数，
+      // 超过 60KB 阈值时直接走 too_large，绝不提前 abort 在途普通 tick
+      const previewStamp = peekNextDraftWriteStamp();
+      const bytes =
+        cur !== null
+          ? new Blob([
+              buildPutDraftPayloadString({
+                data: snapshot,
+                baseVersion: bv ?? 0,
+                clientGen: previewStamp.clientGen,
+                clientSeq: previewStamp.clientSeq,
+              }),
+            ]).size
+          : 0;
       const resetPending =
         lastSeenResetVersionRef.current !== moduleScopedSnapshotResetVersion.current;
 
@@ -669,8 +716,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         return;
       }
       if (decision.action === 'too_large') {
-        // 大草稿 keepalive 不可靠 → 跳过 + 顶栏 UI 反馈（codex P4 三审 medium 12）
-        // status='failed' 让"草稿保存失败（重试中）"提示用户，下次正常 30s tick 仍会尝试
+        // 大草稿 keepalive 不可靠 → 跳过 + 顶栏 UI 反馈（保留在途普通 tick 不取消）
         setStatus('failed');
         console.warn(
           '[draft autosave] payload too large for keepalive flush, skipping',
@@ -684,20 +730,21 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         lastSnapshotRef.current = null;
         hasDraftOnServerRef.current = false;
       }
-      // 四审 Codex R1：发新 keepalive PUT 前主动取消在途普通 tick，同时携单调 clientSeq 由服务端兜底
+      // 确认在 keepalive 容量内后再取消被取代的在途普通 tick，同时携单调 (clientGen, clientSeq) 由服务端兜底
       tickAbortRef.current?.abort();
       tickAbortRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
       const capturedResetVersion = moduleScopedSnapshotResetVersion.current;
       const capturedSeq = ++writeSeqRef.current;
+      const writeStamp = nextDraftWriteStamp();
       const activeWrite: ActiveDraftWrite = { seq: capturedSeq, key: decision.flushKey };
       inflightUnloadRef.current = activeWrite;
       latestInflightWriteRef.current = activeWrite;
       void putDraft(cid!, snapshot, bv!, {
         keepalive: true,
-        clientSessionId: clientSessionIdRef.current,
-        clientSeq: capturedSeq,
+        clientGen: writeStamp.clientGen,
+        clientSeq: writeStamp.clientSeq,
       })
         .then(() => {
           const contextStillCurrent = canCommitDraftWrite({
@@ -732,20 +779,19 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           }
         })
         .catch((err) => {
-          if (
-            canCommitDraftWrite({
-              cancelled,
-              paused: Date.now() < moduleScopedPauseUntilRef.current,
-              capturedSeq,
-              currentSeq: writeSeqRef.current,
-              capturedCanvasId: cid!,
-              currentCanvasId: canvasIdRef.current,
-              capturedBaseVersion: bv!,
-              currentBaseVersion: baseVersionRef.current,
-              capturedResetVersion,
-              currentResetVersion: moduleScopedSnapshotResetVersion.current,
-            })
-          ) {
+          const contextStillCurrent = canCommitDraftWrite({
+            cancelled,
+            paused: Date.now() < moduleScopedPauseUntilRef.current,
+            capturedSeq,
+            currentSeq: writeSeqRef.current,
+            capturedCanvasId: cid!,
+            currentCanvasId: canvasIdRef.current,
+            capturedBaseVersion: bv!,
+            currentBaseVersion: baseVersionRef.current,
+            capturedResetVersion,
+            currentResetVersion: moduleScopedSnapshotResetVersion.current,
+          });
+          if (contextStillCurrent) {
             const apiErr = err as ApiError;
             if (apiErr?.status === 413) {
               blockedSnapshotRef.current = snapshot;
@@ -762,6 +808,19 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
               hasDraftOnServerRef.current = true;
               setStatus('failed');
             }
+          } else if (
+            // 五审 Codex R3：与 tick 统一，仅因主保存暂停期未能提交的卸载失败同样失效基线，
+            // 若主保存随后失败无 reset，暂停结束后仍会补发同步
+            !cancelled &&
+            writeSeqRef.current === capturedSeq &&
+            canvasIdRef.current === cid &&
+            baseVersionRef.current === bv &&
+            moduleScopedSnapshotResetVersion.current === capturedResetVersion &&
+            Date.now() < moduleScopedPauseUntilRef.current
+          ) {
+            lastSnapshotRef.current = null;
+            hasDraftOnServerRef.current = true;
+            setStatus('failed');
           }
         })
         .finally(() => {
@@ -785,8 +844,9 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
 
     return () => {
       cancelled = true;
-      tickAbortRef.current?.abort();
-      tickAbortRef.current = null;
+      activeTickAbortCallbacks.delete(abortActiveTick);
+      // 五审 Claude R4：组件卸载或 SPA 切走时不强制 abort 已发出的在途 tick，
+      // cancelled + seq 校验已阻止其污染状态，让在途草稿自然落库避免丢数据
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPagehide);

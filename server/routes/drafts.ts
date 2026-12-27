@@ -116,7 +116,7 @@ draftsRouter.put(
       canvasId: cid,
       data: body.data,
       baseVersion: body.baseVersion,
-      clientSessionId: body.clientSessionId,
+      clientGen: body.clientGen,
       clientSeq: body.clientSeq,
     });
 
@@ -136,7 +136,7 @@ draftsRouter.put(
 );
 
 // =====================================================================
-// DELETE /api/canvases/:cid/draft（幂等）
+// DELETE /api/canvases/:cid/draft（幂等；支持可选 ?clientGen=&clientSeq= 推进防复活水位）
 // =====================================================================
 draftsRouter.delete(
   '/api/canvases/:cid/draft',
@@ -146,8 +146,28 @@ draftsRouter.delete(
     if (cid === null) return;
     if (!checkCanvasReadable(cid, req, res)) return;
 
+    const rawGen = req.query.clientGen;
+    const rawSeq = req.query.clientSeq;
+    let clientGen: number | undefined;
+    let clientSeq: number | undefined;
+    if (rawGen !== undefined || rawSeq !== undefined) {
+      const parsedGen = Number(rawGen);
+      const parsedSeq = Number(rawSeq);
+      if (
+        !Number.isSafeInteger(parsedGen) ||
+        parsedGen <= 0 ||
+        !Number.isSafeInteger(parsedSeq) ||
+        parsedSeq <= 0
+      ) {
+        res.status(400).json({ error: 'invalid_input', message: 'invalid clientGen/clientSeq' });
+        return;
+      }
+      clientGen = parsedGen;
+      clientSeq = parsedSeq;
+    }
+
     const user = req.user!;
-    deleteDraft({ userId: user.id, canvasId: cid });
+    deleteDraft({ userId: user.id, canvasId: cid, clientGen, clientSeq });
     res.json({ ok: true });
   },
 );

@@ -42,12 +42,15 @@ function isValidDraftNode(item: unknown): item is Node<DraftNodeData> {
     return false;
   }
   if (!n.data || typeof n.data !== 'object' || Array.isArray(n.data)) return false;
+  const data = n.data as Record<string, unknown>;
+  if (typeof data.label !== 'string') return false;
   return true;
 }
 
 function isValidDraftEdge(item: unknown): item is Edge {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
   const e = item as Record<string, unknown>;
+  if (e.label !== undefined && typeof e.label !== 'string') return false;
   return (
     typeof e.id === 'string' &&
     e.id.length > 0 &&

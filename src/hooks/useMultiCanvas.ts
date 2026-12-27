@@ -574,19 +574,20 @@ export function useMultiCanvas(
     [markDirty, bumpLoadRevision]
   );
 
-  // 切换画布
+  // 切换画布（五审 Codex R4 + Claude R2：所有 project 修改统一同步推进 projectRef，再提交 setProject）
   const setActiveSheet = useCallback(
     (sheetId: string) => {
-      setProject((prev) => {
-        if (!prev) return prev;
-        const sheet = prev.sheets.find((s) => s.id === sheetId);
-        if (!sheet) return prev;
-        return {
-          ...prev,
-          activeSheetId: sheetId,
-          updatedAt: Date.now(),
-        };
-      });
+      const prev = projectRef.current;
+      if (!prev) return;
+      const sheet = prev.sheets.find((s) => s.id === sheetId);
+      if (!sheet) return;
+      const next: MultiCanvasProject = {
+        ...prev,
+        activeSheetId: sheetId,
+        updatedAt: Date.now(),
+      };
+      projectRef.current = next;
+      setProject(next);
       markDirty();
     },
     [markDirty]
@@ -595,25 +596,24 @@ export function useMultiCanvas(
   // 添加新画布
   const addSheet = useCallback(() => {
     const newId = `sheet_${Date.now().toString(36)}`;
+    const currentProject = projectRef.current || createEmptyProject();
+    const newSheetNumber = currentProject.sheets.length + 1;
 
-    setProject((prev) => {
-      const currentProject = prev || createEmptyProject();
-      const newSheetNumber = currentProject.sheets.length + 1;
+    const newSheet: CanvasSheet = {
+      id: newId,
+      name: `画布 ${newSheetNumber}`,
+      nodes: [],
+      connectors: [],
+    };
 
-      const newSheet: CanvasSheet = {
-        id: newId,
-        name: `画布 ${newSheetNumber}`,
-        nodes: [],
-        connectors: [],
-      };
-
-      return {
-        ...currentProject,
-        sheets: [...currentProject.sheets, newSheet],
-        activeSheetId: newId,
-        updatedAt: Date.now(),
-      };
-    });
+    const next: MultiCanvasProject = {
+      ...currentProject,
+      sheets: [...currentProject.sheets, newSheet],
+      activeSheetId: newId,
+      updatedAt: Date.now(),
+    };
+    projectRef.current = next;
+    setProject(next);
     markDirty();
 
     return newId;
@@ -622,45 +622,46 @@ export function useMultiCanvas(
   // 删除画布
   const deleteSheet = useCallback(
     (sheetId: string) => {
-      if (!project || project.sheets.length <= 1) {
+      const prev = projectRef.current;
+      if (!prev || prev.sheets.length <= 1) {
         return false;
       }
 
-      setProject((prev) => {
-        if (!prev) return prev;
-        const newSheets = prev.sheets.filter((s) => s.id !== sheetId);
-        const newActiveId =
-          prev.activeSheetId === sheetId
-            ? newSheets[0].id
-            : prev.activeSheetId;
+      const newSheets = prev.sheets.filter((s) => s.id !== sheetId);
+      const newActiveId =
+        prev.activeSheetId === sheetId
+          ? newSheets[0].id
+          : prev.activeSheetId;
 
-        return {
-          ...prev,
-          sheets: newSheets,
-          activeSheetId: newActiveId,
-          updatedAt: Date.now(),
-        };
-      });
+      const next: MultiCanvasProject = {
+        ...prev,
+        sheets: newSheets,
+        activeSheetId: newActiveId,
+        updatedAt: Date.now(),
+      };
+      projectRef.current = next;
+      setProject(next);
       markDirty();
 
       return true;
     },
-    [project, markDirty]
+    [markDirty]
   );
 
   // 重命名画布
   const renameSheet = useCallback(
     (sheetId: string, newName: string) => {
-      setProject((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          sheets: prev.sheets.map((s) =>
-            s.id === sheetId ? { ...s, name: newName } : s
-          ),
-          updatedAt: Date.now(),
-        };
-      });
+      const prev = projectRef.current;
+      if (!prev) return;
+      const next: MultiCanvasProject = {
+        ...prev,
+        sheets: prev.sheets.map((s) =>
+          s.id === sheetId ? { ...s, name: newName } : s
+        ),
+        updatedAt: Date.now(),
+      };
+      projectRef.current = next;
+      setProject(next);
       markDirty();
     },
     [markDirty]
@@ -669,9 +670,10 @@ export function useMultiCanvas(
   // 复制画布
   const duplicateSheet = useCallback(
     (sheetId: string): string | null => {
-      if (!project) return null;
+      const prev = projectRef.current;
+      if (!prev) return null;
 
-      const sourceSheet = project.sheets.find((s) => s.id === sheetId);
+      const sourceSheet = prev.sheets.find((s) => s.id === sheetId);
       if (!sourceSheet) return null;
 
       const newId = `sheet_${Date.now().toString(36)}`;
@@ -747,32 +749,30 @@ export function useMultiCanvas(
         connectors: newConnectors,
       };
 
-      setProject((prev) => {
-        if (!prev) return prev;
+      const sourceIndex = prev.sheets.findIndex((s) => s.id === sheetId);
+      const newSheets = [...prev.sheets];
+      newSheets.splice(sourceIndex + 1, 0, newSheet);
 
-        const sourceIndex = prev.sheets.findIndex((s) => s.id === sheetId);
-        const newSheets = [...prev.sheets];
-        newSheets.splice(sourceIndex + 1, 0, newSheet);
-
-        return {
-          ...prev,
-          sheets: newSheets,
-          activeSheetId: newId,
-          updatedAt: Date.now(),
-        };
-      });
+      const next: MultiCanvasProject = {
+        ...prev,
+        sheets: newSheets,
+        activeSheetId: newId,
+        updatedAt: Date.now(),
+      };
+      projectRef.current = next;
+      setProject(next);
       markDirty();
 
       return newId;
     },
-    [project, markDirty]
+    [markDirty]
   );
 
   // 更新画布数据（由 FlowCanvasContent 调用）
   // 关键：对比序列化结果，与当前 sheet 完全相同就不更新 project、不 markDirty。
   // 避免 React Flow 选中/拖拽中等 UI-only 变化反复触发自动保存（codex 必修 #5）
-  // 四审 Codex R4 + Claude R4：同步基于 projectRef.current 判定内容是否变化，
-  // 不依赖 setProject 函数式 updater 同步执行后写外部局部变量，防止 React 延迟执行 updater 漏标 dirty
+  // 五审 Codex R4 + Claude R2：同步基于 projectRef.current 算 next 并先推进 projectRef.current，
+  // 再提交 setProject(next) 与 markDirty()，彻底消除同批次 A→B→A 时 updater 延迟导致的基准滞后与漏标脏
   const updateSheetData = useCallback(
     (sheetId: string, nodes: Node<FlowNodeData>[], edges: Edge[]) => {
       const current = projectRef.current;
@@ -792,31 +792,20 @@ export function useMultiCanvas(
         return;
       }
 
-      setProject((prev) => {
-        if (!prev) return prev;
-        const target = prev.sheets.find((s) => s.id === sheetId);
-        if (!target) return prev;
-        if (
-          deepEqualStorageNodes(target.nodes, storageNodes) &&
-          deepEqualStorage(target.connectors, storageEdges)
-        ) {
-          return prev;
-        }
-        const next: MultiCanvasProject = {
-          ...prev,
-          sheets: prev.sheets.map((sheet) => {
-            if (sheet.id !== sheetId) return sheet;
-            return {
-              ...sheet,
-              nodes: storageNodes as FlowDefinition['nodes'],
-              connectors: storageEdges,
-            };
-          }),
-          updatedAt: Date.now(),
-        };
-        projectRef.current = next;
-        return next;
-      });
+      const next: MultiCanvasProject = {
+        ...current,
+        sheets: current.sheets.map((sheet) => {
+          if (sheet.id !== sheetId) return sheet;
+          return {
+            ...sheet,
+            nodes: storageNodes as FlowDefinition['nodes'],
+            connectors: storageEdges,
+          };
+        }),
+        updatedAt: Date.now(),
+      };
+      projectRef.current = next;
+      setProject(next);
       markDirty();
     },
     [markDirty]
