@@ -94,11 +94,16 @@ function DraftSandboxInner() {
   const navigate = useNavigate();
   const { screenToFlowPosition, fitView } = useReactFlow();
   // 每次进入 /draft 懒读一次最新 localStorage（避免 SPA 返回登录再重入时读到旧模块缓存）
-  const [initialDraft] = useState(() => loadDraft());
-  const initialNodes = initialDraft?.nodes ?? [];
-  const initialEdges = initialDraft?.edges ?? [];
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node<DraftNodeData>>(initialNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialEdges);
+  // 用稳定引用保存初始数组，便于 debounce effect 精准跳过无改动挂载（兼容 React 18 StrictMode）
+  const [initialSnapshot] = useState(() => {
+    const loaded = loadDraft();
+    return {
+      nodes: loaded?.nodes ?? ([] as Node<DraftNodeData>[]),
+      edges: loaded?.edges ?? ([] as Edge[]),
+    };
+  });
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node<DraftNodeData>>(initialSnapshot.nodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialSnapshot.edges);
   const [exporting, setExporting] = useState(false);
   // D-8 M3：localStorage 写入失败时的降级提示状态
   // null = 正常 / 'quota_exceeded' = 配额满 / 'storage_disabled' = 隐身/禁用 / 'unknown' = 其他
@@ -115,7 +120,7 @@ function DraftSandboxInner() {
   //   - 边 add（onConnect）/ 边删（onEdgesChange remove）/ 边 label 改 → 推
   // 但在 React Flow 函数式 setState 之后立即读 nodes/edges 闭包会拿旧值，
   // 用 ref 持续追当前值，pushSnapshot 时读 ref
-  const history = useDraftHistory(initialNodes, initialEdges);
+  const history = useDraftHistory(initialSnapshot.nodes, initialSnapshot.edges);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   useEffect(() => {
@@ -198,9 +203,10 @@ function DraftSandboxInner() {
   }, [exporting, nodes.length, fitView]);
 
   // localStorage 持久化：nodes/edges 变化 → debounce 500ms 写入
-  // 债务 #41：返回登录 / 切走路由 / 关闭标签前主动 flush 待落盘改动，不丢最后 500ms 编辑
+  // 债务 #41 + 外审 R3：
+  // - 返回登录 / 切走路由 / 关闭标签前主动 flush 待落盘改动，不丢最后 500ms 编辑
+  // - 仅当 saveDraft 返回 ok=true 时才清零 hasPendingSaveRef，写入失败保持 true 确保返回登录仍拦截确认
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasMountedSaveRef = useRef(false);
   const hasPendingSaveRef = useRef(false);
 
   const flushPendingSave = useCallback((updateState = true) => {
@@ -209,8 +215,10 @@ function DraftSandboxInner() {
       saveTimerRef.current = null;
     }
     if (!hasPendingSaveRef.current) return null;
-    hasPendingSaveRef.current = false;
     const result = saveDraft(nodesRef.current, edgesRef.current);
+    if (result.ok) {
+      hasPendingSaveRef.current = false;
+    }
     if (updateState) {
       setStorageError(result.ok ? null : result.reason);
     }
@@ -220,17 +228,19 @@ function DraftSandboxInner() {
   useEffect(() => {
     nodesRef.current = nodes;
     edgesRef.current = edges;
-    if (!hasMountedSaveRef.current) {
-      hasMountedSaveRef.current = true;
+    // 严格引用比对初始挂载态，避免 StrictMode 双执行 effect 触发无改动落盘
+    if (nodes === initialSnapshot.nodes && edges === initialSnapshot.edges) {
       return;
     }
     hasPendingSaveRef.current = true;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
-      hasPendingSaveRef.current = false;
       const result = saveDraft(nodesRef.current, edgesRef.current);
-      // D-8 M3：写入失败 → setStorageError 触发顶栏黄字降级提示
+      if (result.ok) {
+        hasPendingSaveRef.current = false;
+      }
+      // D-8 M3：写入失败 → setStorageError 触发顶栏黄字降级提示，同时保留 hasPendingSaveRef=true
       // 成功后清掉 error（之前失败可能恢复，例如 quota 释放或浏览器恢复访问）
       setStorageError(result.ok ? null : result.reason);
     }, 500);
@@ -240,15 +250,17 @@ function DraftSandboxInner() {
         saveTimerRef.current = null;
       }
     };
-  }, [nodes, edges]);
+  }, [nodes, edges, initialSnapshot]);
 
   // 离页（关 tab / 隐藏）与组件卸载（SPA 路由切换）时同步落盘未完成的 debounce 保存
+  // 外审 R3：visibilitychange 期间组件仍挂载，传 updateState=true 使失败降级提示立即可见；
+  // 仅 pagehide 与 unmount cleanup 传 false
   useEffect(() => {
     const onPagehide = () => {
       flushPendingSave(false);
     };
     const onVisibility = () => {
-      if (document.hidden) flushPendingSave(false);
+      if (document.hidden) flushPendingSave(true);
     };
     window.addEventListener('pagehide', onPagehide);
     document.addEventListener('visibilitychange', onVisibility);

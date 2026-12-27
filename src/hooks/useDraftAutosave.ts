@@ -94,8 +94,61 @@ export type UnloadFlushDecision =
   | { action: 'too_large' }
   | { action: 'flush'; flushKey: string };
 
+export interface TickSyncInput {
+  dirty: boolean;
+  snapshot: string;
+  lastSnapshot: string | null;
+  resetPending: boolean;
+  blockedSnapshot: string | null;
+  blockedReason: 'too_large' | 'quota' | null;
+}
+
+export type TickSyncDecision =
+  | { action: 'rebaseline'; snapshot: string; consumeReset: boolean }
+  | { action: 'no_changes' }
+  | { action: 'blocked' }
+  | { action: 'put'; consumeReset: boolean };
+
 /**
- * 卸载兜底纯判定函数（债务 #44：无编辑离页不发草稿 + visibilitychange/pagehide 去重 + 保存后不复活已删草稿）
+ * 30s tick 与卸载兜底共享的基线/reset 语义（外审 R1 修复）：
+ * - 仅在 !dirty 时允许 rebaseline；
+ * - resetPending && dirty 或 lastSnapshot === null && dirty 时均不得吞掉未保存编辑，必须继续 PUT；
+ * - resetPending && dirty 时即使撤销回旧基线内容，也不能与旧 lastSnapshot 判等跳过。
+ */
+export function evaluateTickSync(input: TickSyncInput): TickSyncDecision {
+  if (input.resetPending) {
+    if (!input.dirty) {
+      return { action: 'rebaseline', snapshot: input.snapshot, consumeReset: true };
+    }
+    if (input.blockedSnapshot === input.snapshot && input.blockedReason !== null) {
+      return { action: 'blocked' };
+    }
+    return { action: 'put', consumeReset: true };
+  }
+
+  if (input.lastSnapshot === null) {
+    if (!input.dirty) {
+      return { action: 'rebaseline', snapshot: input.snapshot, consumeReset: false };
+    }
+    if (input.blockedSnapshot === input.snapshot && input.blockedReason !== null) {
+      return { action: 'blocked' };
+    }
+    return { action: 'put', consumeReset: false };
+  }
+
+  if (input.blockedSnapshot === input.snapshot && input.blockedReason !== null) {
+    return { action: 'blocked' };
+  }
+
+  if (input.snapshot === input.lastSnapshot) {
+    return { action: 'no_changes' };
+  }
+
+  return { action: 'put', consumeReset: false };
+}
+
+/**
+ * 卸载兜底纯判定函数（债务 #44 + 外审 R1 修复：无编辑离页不发草稿 + visibilitychange/pagehide 去重 + 保存后不复活已删草稿）
  */
 export function evaluateUnloadFlush(input: UnloadFlushInput): UnloadFlushDecision {
   if (
@@ -118,7 +171,8 @@ export function evaluateUnloadFlush(input: UnloadFlushInput): UnloadFlushDecisio
     return { action: 'rebaseline', snapshot: input.snapshot };
   }
 
-  if (input.lastSnapshot !== null && input.snapshot === input.lastSnapshot) {
+  // 外审 R1：resetPending && dirty 时旧基线已过时（例如保存后撤销回旧基线内容），不可判等跳过
+  if (!input.resetPending && input.lastSnapshot !== null && input.snapshot === input.lastSnapshot) {
     return { action: 'skip' };
   }
 
@@ -198,6 +252,19 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     dirtyRef.current = dirty;
   }, [dirty]);
 
+  // ---- canvasId 变化时重置 snapshot 基线（codex P4 二审 #5 + 外审 R1：必须排在 eager baseline 之前）----
+  // 切画布不依赖组件 unmount——直接代码保护，避免用旧画布 snapshot 与新画布比导致
+  // 写入"初始草稿"；排在 eager baseline 之前，避免同次提交中先抓新基线再被清成 null
+  useEffect(() => {
+    if (lastCanvasIdRef.current !== canvasId) {
+      lastCanvasIdRef.current = canvasId;
+      lastSnapshotRef.current = null;
+      lastFlushedUnloadKeyRef.current = null;
+      blockedSnapshotRef.current = null;
+      blockedReasonRef.current = null;
+    }
+  }, [canvasId]);
+
   // ---- 债务 #44：画布干净加载完成或主版本刚保存完毕时立即抓拍基线（不等首个 30s tick）----
   useEffect(() => {
     if (!enabled || canvasId === null || project === null || baseVersion === null) return;
@@ -229,19 +296,6 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     }
   }, [onLegacyLocalStorageDetected]);
 
-  // ---- canvasId 变化时重置 snapshot 基线（codex P4 二审 #5）----
-  // 切画布不依赖组件 unmount——直接代码保护，避免用旧画布 snapshot 与新画布比导致
-  // 写入"初始草稿"
-  useEffect(() => {
-    if (lastCanvasIdRef.current !== canvasId) {
-      lastCanvasIdRef.current = canvasId;
-      lastSnapshotRef.current = null;
-      lastFlushedUnloadKeyRef.current = null;
-      blockedSnapshotRef.current = null;
-      blockedReasonRef.current = null;
-    }
-  }, [canvasId]);
-
   // ---- 30s 定时器主循环（ref-stable，不被 project 变化重启）----
   useEffect(() => {
     if (!enabled) {
@@ -269,39 +323,44 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       const bv = baseVersionRef.current;
       if (cur === null || cid === null || bv === null) return;
 
-      // 主版本保存成功 → resetDraftAutosaveSnapshot 触发，下一轮 tick 重抓基线
-      // 避免 DELETE draft 后旧 snapshot 与当前 project 仍 diff 命中 → PUT 把刚 DELETE 的草稿重建
-      if (
-        lastSeenResetVersionRef.current !== moduleScopedSnapshotResetVersion.current
-      ) {
-        lastSeenResetVersionRef.current = moduleScopedSnapshotResetVersion.current;
-        lastSnapshotRef.current = canonicalizeProject(cur);
+      const snapshot = canonicalizeProject(cur);
+      const resetPending =
+        lastSeenResetVersionRef.current !== moduleScopedSnapshotResetVersion.current;
+
+      // 外审 R1：tick 与卸载路径共用 dirty + resetPending 判定，避免把未保存编辑吞作基线
+      const tickDecision = evaluateTickSync({
+        dirty: dirtyRef.current,
+        snapshot,
+        lastSnapshot: lastSnapshotRef.current,
+        resetPending,
+        blockedSnapshot: blockedSnapshotRef.current,
+        blockedReason: blockedReasonRef.current,
+      });
+
+      if (tickDecision.action === 'rebaseline') {
+        if (tickDecision.consumeReset) {
+          lastSeenResetVersionRef.current = moduleScopedSnapshotResetVersion.current;
+        }
+        lastSnapshotRef.current = tickDecision.snapshot;
+        lastFlushedUnloadKeyRef.current = null;
         blockedSnapshotRef.current = null;
         blockedReasonRef.current = null;
         setStatus('no_changes');
         return;
       }
 
-      const snapshot = canonicalizeProject(cur);
-
-      // 启动时先以当前快照为基准（避免首次 tick PUT 一份"初始草稿"）
-      if (lastSnapshotRef.current === null) {
-        lastSnapshotRef.current = snapshot;
-        setStatus('no_changes');
-        return;
-      }
-
-      // 阻塞快照检查：413/429 后同 snapshot 不重试（codex P4 二审 #2）
-      if (
-        blockedSnapshotRef.current === snapshot &&
-        blockedReasonRef.current !== null
-      ) {
+      if (tickDecision.action === 'blocked') {
         return; // 状态已是 too_large/quota；data 没变就不刷
       }
 
-      if (snapshot === lastSnapshotRef.current) {
+      if (tickDecision.action === 'no_changes') {
         setStatus((prev) => (prev === 'saved' || prev === 'no_changes' ? prev : 'no_changes'));
         return;
+      }
+
+      if (tickDecision.consumeReset) {
+        lastSeenResetVersionRef.current = moduleScopedSnapshotResetVersion.current;
+        lastSnapshotRef.current = null;
       }
 
       // snapshot 变化 → 清阻塞
@@ -392,11 +451,32 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
 
       if (resetPending) {
         lastSeenResetVersionRef.current = moduleScopedSnapshotResetVersion.current;
+        lastSnapshotRef.current = null;
       }
+      const capturedResetVersion = moduleScopedSnapshotResetVersion.current;
       lastFlushedUnloadKeyRef.current = decision.flushKey;
-      void putDraft(cid!, snapshot, bv!, { keepalive: true }).catch(() => {
-        // 兜底失败不弹错
-      });
+      void putDraft(cid!, snapshot, bv!, { keepalive: true })
+        .then(() => {
+          // 外审 R4：卸载 PUT 成功且上下文未漂移时同步更新基线，后续撤销回旧内容可识别变化覆盖旧草稿
+          if (
+            !cancelled &&
+            canvasIdRef.current === cid &&
+            baseVersionRef.current === bv &&
+            moduleScopedSnapshotResetVersion.current === capturedResetVersion &&
+            Date.now() >= moduleScopedPauseUntilRef.current
+          ) {
+            lastSnapshotRef.current = snapshot;
+            if (lastFlushedUnloadKeyRef.current === decision.flushKey) {
+              lastFlushedUnloadKeyRef.current = null;
+            }
+          }
+        })
+        .catch(() => {
+          // 外审 R2：卸载兜底失败时仅清掉本次对应的去重键，避免下次离页被静默跳过
+          if (lastFlushedUnloadKeyRef.current === decision.flushKey) {
+            lastFlushedUnloadKeyRef.current = null;
+          }
+        });
     };
 
     const onVisibility = () => {

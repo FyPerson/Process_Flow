@@ -12,7 +12,13 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalizeProject, evaluateUnloadFlush, type UnloadFlushInput } from './useDraftAutosave';
+import {
+  canonicalizeProject,
+  evaluateTickSync,
+  evaluateUnloadFlush,
+  type TickSyncInput,
+  type UnloadFlushInput,
+} from './useDraftAutosave';
 import { deepEqualStorageNodes } from './useMultiCanvas';
 import type { MultiCanvasProject } from '../types/flow';
 
@@ -221,6 +227,79 @@ describe('evaluateUnloadFlush (债务 #44：无编辑不发草稿 + 卸载双发
       }),
     );
     assert.deepEqual(res, { action: 'too_large' });
+  });
+
+  it('10. 保存后立即撤销回旧基线内容（resetPending & dirty & snapshot===lastSnapshot）→ 仍 flush 不误 skip（R1）', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":1}',
+        resetPending: true,
+        dirty: true,
+      }),
+    );
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":1}' });
+  });
+});
+
+function mkTickInput(overrides: Partial<TickSyncInput> = {}): TickSyncInput {
+  return {
+    dirty: false,
+    snapshot: '{"v":1}',
+    lastSnapshot: '{"v":1}',
+    resetPending: false,
+    blockedSnapshot: null,
+    blockedReason: null,
+    ...overrides,
+  };
+}
+
+describe('evaluateTickSync (外审 R1：30s tick 与卸载共用 dirty + resetPending 语义)', () => {
+  it('1. resetPending & !dirty → rebaseline 并消费 reset', () => {
+    assert.deepEqual(
+      evaluateTickSync(mkTickInput({ resetPending: true, dirty: false, snapshot: '{"v":2}' })),
+      { action: 'rebaseline', snapshot: '{"v":2}', consumeReset: true },
+    );
+  });
+
+  it('2. resetPending & dirty → 消费 reset 并继续 put，不吞未保存编辑', () => {
+    assert.deepEqual(
+      evaluateTickSync(mkTickInput({ resetPending: true, dirty: true, snapshot: '{"v":1}', lastSnapshot: '{"v":1}' })),
+      { action: 'put', consumeReset: true },
+    );
+  });
+
+  it('3. lastSnapshot=null & !dirty → rebaseline', () => {
+    assert.deepEqual(
+      evaluateTickSync(mkTickInput({ lastSnapshot: null, dirty: false, snapshot: '{"v":1}' })),
+      { action: 'rebaseline', snapshot: '{"v":1}', consumeReset: false },
+    );
+  });
+
+  it('4. lastSnapshot=null & dirty → put 保底，不把脏编辑吞作基线', () => {
+    assert.deepEqual(
+      evaluateTickSync(mkTickInput({ lastSnapshot: null, dirty: true, snapshot: '{"v":2}' })),
+      { action: 'put', consumeReset: false },
+    );
+  });
+
+  it('5. 同快照且无 reset → no_changes；不同快照 → put；命中 413/429 阻塞 → blocked', () => {
+    assert.deepEqual(evaluateTickSync(mkTickInput()), { action: 'no_changes' });
+    assert.deepEqual(evaluateTickSync(mkTickInput({ snapshot: '{"v":2}', dirty: true })), {
+      action: 'put',
+      consumeReset: false,
+    });
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          snapshot: '{"v":2}',
+          dirty: true,
+          blockedSnapshot: '{"v":2}',
+          blockedReason: 'too_large',
+        }),
+      ),
+      { action: 'blocked' },
+    );
   });
 });
 

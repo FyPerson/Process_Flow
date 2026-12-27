@@ -139,9 +139,15 @@ Write-Host "[5/5] /api/health 探活..." -ForegroundColor Yellow
 $health = $null
 $healthLastErr = $null
 $maxHealthAttempts = 3
+$attemptsTried = 0
 for ($attempt = 1; $attempt -le $maxHealthAttempts; $attempt++) {
+    $attemptsTried = $attempt
     try {
-        $health = Invoke-RestMethod -Uri 'http://172.16.0.138:3001/api/health' -TimeoutSec 10
+        $resp = Invoke-RestMethod -Uri 'http://172.16.0.138:3001/api/health' -TimeoutSec 10
+        if (-not $resp) {
+            throw '健康检查响应体为空'
+        }
+        $health = $resp
         $healthLastErr = $null
         break
     } catch {
@@ -153,7 +159,8 @@ for ($attempt = 1; $attempt -le $maxHealthAttempts; $attempt++) {
     }
 }
 if ($healthLastErr -or -not $health) {
-    Write-Host "  ✗ health 探活失败（已重试 $maxHealthAttempts 次）: $healthLastErr" -ForegroundColor Red
+    $reason = if ($healthLastErr) { "$healthLastErr" } else { '响应体为空' }
+    Write-Host "  ✗ health 探活失败（已尝试 $attemptsTried/$maxHealthAttempts 次）: $reason" -ForegroundColor Red
     exit 1
 }
 if (-not $health.ok) {
