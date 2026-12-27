@@ -1,0 +1,38 @@
+{
+  "verdict": "reject",
+  "summary": "五审各项多数已有对应实现：事务提交后才推进水位、shouldEagerRebaseline、卸载 catch 暂停分支、按实际请求体核算字节、label 校验、deploy.ps1 布尔校验，静态阅读未见明显错误。但本轮新引入的 (clientGen, clientSeq) 栅栏有一处 high 回归。同一用户在两个标签页或两台设备打开同一画布时，只要代次较高的一方写过或删过草稿，另一方之后的草稿 PUT 都会被服务端静默忽略。客户端不检查 staleIgnored，仍显示“草稿已保存”，属于静默丢草稿加假成功。另外，DELETE 没有做说明中声称的水位校验，迟到的 DELETE 可删掉更新的草稿（medium）。建议修复 R1、R2 并补测试后再复审。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "high",
+      "location": "server/services/drafts.ts putDraft 与 isWatermarkStale；src/hooks/useDraftAutosave.ts tick 的 try 分支与 flushOnUnload 的 .then；src/api/draftWriteFence.ts getDraftClientGen",
+      "evidence": "水位键只有 `${userId}:${canvasId}`，且 `wm.clientGen < prev.clientGen` 一律判为过期，返回 `ok: true, staleIgnored: true` 而不写库。clientGen 在页面内首次使用时分配并缓存到 cachedClientGen，此后不再更新。putDraft 的返回类型包含 staleIgnored，但 tick 只执行 `await putDraft(...)` 并丢弃返回值，随后 canCommitDraftWrite 通过，执行 `lastSnapshotRef.current = snapshot; setLastSavedAt(Date.now()); setStatus('saved')`。flushOnUnload 的 `.then(() => {...})` 同样忽略返回值。",
+      "problem": "栅栏把“代次较低”等同于“迟到的旧请求”，但仍存活的另一个标签页或设备也会代次较低。可推导的复现路径：\n1. 标签页 A（gen=100）编辑画布并自动保存草稿。\n2. 同一用户在标签页 B（gen=200）打开同一画布，写入一次草稿，或放弃草稿触发 DELETE，水位升到 gen=200。\n3. 用户回到 A 继续编辑，A 此后所有 tick 和离页 PUT 都被忽略，直到 A 刷新、服务端重启或该水位键被淘汰。\n4. A 的顶栏仍显示草稿已保存，lastSnapshot 也已推进，同一内容不会再补发。\n此时 A 崩溃或关闭，最新编辑无法从草稿恢复。跨设备时代次取自各机器的 Date.now()，时钟偏快的设备会长期压制其他设备。没有栅栏时的行为是最后写入者生效，因此这是本轮新增的回归，且直接违背本补丁防止丢草稿的目标。用例 19 只覆盖旧页已销毁的情形，未覆盖旧页仍存活并继续编辑。",
+      "suggestion": "1. 客户端必须处理 staleIgnored：上下文仍为当前时不得置为 saved，也不得推进 lastSnapshotRef。\n2. 服务端在 staleIgnored 响应中返回当前水位。存活页面据此把 clientGen 提升到 max(Date.now(), 水位 gen + 1)，并写回 localStorage，然后重发最新快照。已销毁的旧页无法重发，跨重载防护仍然有效。\n3. 离页请求来不及处理响应，建议在页面重新可见或获得焦点时重新申请更高的 clientGen，使最近激活的标签页拥有最高代次。\n4. 补充测试：gen=200 写入或 DELETE 后，仍存活的 gen=100 页面继续编辑，最终必须落库，且落库前不得显示 saved。"
+    },
+    {
+      "id": "R2",
+      "severity": "medium",
+      "location": "server/services/drafts.ts deleteDraft；server/routes/drafts.ts DELETE 路由",
+      "evidence": "deleteDraft 的事务内只有无条件的 `DELETE FROM drafts WHERE user_id=? AND canvas_id=?`，没有读取 draftWatermarkByKey，也没有调用 isWatermarkStale，仅在提交后调用 advanceDraftWatermark。复审说明则称 PUT 与 DELETE“统一校验并推进高水位”，且 putDraft 与 deleteDraft 均在 tx() 内只读检查水位。",
+      "problem": "实现与说明不符，栅栏只防迟到的 PUT，不防迟到的 DELETE。例如旧页发出 DELETE(gen=100, seq=5) 后延迟，用户刷新，新页 PUT(gen=200, seq=1) 已落库，随后旧 DELETE 到达，会删除新草稿。新页的 lastSnapshotRef 已等于当前快照，tick 判定为 no_changes，在用户再次编辑前不会补发，界面仍显示已保存。主保存期间的暂停机制会降低同页触发概率，但不覆盖跨重载情形。",
+      "suggestion": "在 deleteDraft 的事务内先比较水位，过期的 DELETE 不执行删除，并返回 staleIgnored。此项需与 R1 一起设计：存活旧标签页主动保存或放弃草稿时，应先提升代次再重试 DELETE，避免用户的明确删除被静默忽略。补充“先到 PUT(gen=200)，后到 DELETE(gen=100)”以及同代次 PUT seq=3 先于 DELETE seq=2 到达的用例。"
+    },
+    {
+      "id": "R3",
+      "severity": "low",
+      "location": "src/hooks/useDraftAutosave.ts pauseDraftAutosave 与 tick 的 catch 暂停分支",
+      "evidence": "pauseDraftAutosave 先设置暂停截止时间，再主动 abort 在途 tick。被取消的 putDraft 进入 catch 后命中 `Date.now() < moduleScopedPauseUntilRef.current` 分支，执行 `setStatus('failed')`，没有区分主动取消与真实网络失败。",
+      "problem": "用户点击主保存时若恰有草稿 tick 在途，顶栏会显示草稿保存失败，而这是程序主动取消。若保存期间用户又有新编辑，dirty 保持为 true，eager baseline 不会收敛状态，失败提示可能保留到下一轮 tick。数据不受影响，但提示有误导性。",
+      "suggestion": "在 catch 中检查 `abortController.signal.aborted`。主动取消时仍失效基线并置 hasDraftOnServerRef=true，但状态设为 no_changes，不显示 failed。"
+    }
+  ],
+  "unverified_checks": [
+    "本次仅做静态审查，未执行任何测试、类型检查、构建、PowerShell 解析或 E2E；853/853 PASS 等结果均来自提交方说明。",
+    "未提供 useMultiCanvas.ts 全文，无法确认 save()、加载、导入、恢复草稿等其他 setProject 调用是否同步推进 projectRef，也无法确认 projectRef 的回写 effect 是否会短暂覆盖已同步推进的新值。",
+    "未提供 save() 中 pauseDraftAutosave、deleteDraft、resetDraftAutosaveSnapshot、resumeDraftAutosave 的实际调用顺序，无法确认主保存超过 5 秒暂停期时的完整行为。",
+    "未提供 apiFetch 全文，无法确认 AbortError 是否被包装、重试或触发全局错误提示。",
+    "未提供 E1–E7 的 E2E 脚本内容，无法确认是否覆盖同一用户多标签页或多设备打开同一画布的场景。",
+    "未提供 DraftNode.tsx、saveErrorDispatcher.test.ts 及 /api/health 实现，相关渲染约束、不变量 (h) 和健康检查字段类型未能核实。"
+  ]
+}

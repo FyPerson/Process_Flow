@@ -412,11 +412,9 @@ export function useMultiCanvas(
     setLoadRevision((v) => v + 1);
   }, []);
 
-  // 让 save()/自动保存 effect 始终拿到最新 project（避免闭包陈旧）
+  // 让 save()/自动保存/updateSheetData 始终同步读到最新 project（所有写入路径均先同步写 projectRef.current 再 setProject，
+  // 不再用 useEffect([project]) 延迟回写，避免并发批次中用旧 state 覆盖已同步推进的 ref）
   const projectRef = useRef<MultiCanvasProject | null>(null);
-  useEffect(() => {
-    projectRef.current = project;
-  }, [project]);
 
   // changeSeq：每次 markDirty 递增。save/createOnServer 发请求前捕获当前 seq，
   // 网络往返后只有 ref 仍等于捕获值才 setDirty(false)；否则保留 dirty，
@@ -506,6 +504,7 @@ export function useMultiCanvas(
           if (cancelled) return;
           if (canvasIdRef.current !== canvasIdProp) return;
           setServerError(err);
+          projectRef.current = null;
           setProject(null);
           // fetch 失败仍保持 loading 态（fail-closed）—— 用户重试或刷新会重新走 fetch
         })
@@ -524,17 +523,19 @@ export function useMultiCanvas(
         const savedData = localStorage.getItem(storageKey);
         if (savedData) {
           const parsed = JSON.parse(savedData);
-          if (isMultiCanvasProject(parsed)) {
-            setProject(parsed);
-          } else {
-            setProject(migrateToMultiCanvas(parsed as FlowDefinition));
-          }
+          const loaded = isMultiCanvasProject(parsed)
+            ? parsed
+            : migrateToMultiCanvas(parsed as FlowDefinition);
+          projectRef.current = loaded;
+          setProject(loaded);
           bumpLoadRevision();
         } else {
+          projectRef.current = null;
           setProject(null);
         }
       } catch (err) {
         console.error('加载本地项目数据失败:', err);
+        projectRef.current = null;
         setProject(null);
       } finally {
         setIsLoading(false);

@@ -167,8 +167,8 @@ if ($health.ok -isnot [bool] -or $health.ok -ne $true) {
     Write-Host "  ✗ health.ok != true（实际类型/值：$($health.ok)）" -ForegroundColor Red
     exit 1
 }
-if ($health.mode -ne 'production') {
-    Write-Host "  ✗ health.mode='$($health.mode)' 不是 production（PM2 ecosystem.config.cjs 没生效？）" -ForegroundColor Red
+if ($health.mode -isnot [string] -or $health.mode -cne 'production') {
+    Write-Host "  ✗ health.mode='$($health.mode)' 不是严格字符串 production（PM2 ecosystem.config.cjs 没生效？）" -ForegroundColor Red
     exit 1
 }
 if ($health.dbWritable -isnot [bool] -or $health.dbWritable -ne $true) {

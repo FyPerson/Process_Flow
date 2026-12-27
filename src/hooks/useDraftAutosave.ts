@@ -14,7 +14,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { buildPutDraftPayloadString, putDraft, type ApiError } from '../api/canvases';
-import { nextDraftWriteStamp, peekNextDraftWriteStamp } from '../api/draftWriteFence';
+import {
+  nextDraftWriteStamp,
+  peekNextDraftWriteStamp,
+  promoteDraftClientGen,
+  syncDraftClientGenFromStorage,
+} from '../api/draftWriteFence';
 import type { MultiCanvasProject, CanvasSheet, FlowConnector } from '../types/flow';
 
 const DRAFT_AUTOSAVE_INTERVAL_MS = 30_000;
@@ -383,6 +388,9 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
+      // 六审 Codex R4：切换画布时清零上一张画布的保存时间与状态，防干净画布 B 沿用 A 的 saved 状态
+      setLastSavedAt(null);
+      setStatus('idle');
     }
   }, [canvasId]);
 
@@ -552,12 +560,12 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = activeWrite;
       setStatus('saving');
       try {
-        await putDraft(cid, snapshot, bv, {
+        let res = await putDraft(cid, snapshot, bv, {
           signal: abortController.signal,
           clientGen: writeStamp.clientGen,
           clientSeq: writeStamp.clientSeq,
         });
-        const contextStillCurrent = canCommitDraftWrite({
+        let contextStillCurrent = canCommitDraftWrite({
           cancelled,
           paused: Date.now() < moduleScopedPauseUntilRef.current,
           capturedSeq,
@@ -569,6 +577,29 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           capturedResetVersion,
           currentResetVersion: moduleScopedSnapshotResetVersion.current,
         });
+        // 六审 Codex R2 + Claude R1：存活标签页若因代次落后被服务端 staleIgnored，
+        // 绝不标记 saved 也不推进基线；先提升 clientGen 至高于服务端水位并立即重发一次
+        if (contextStillCurrent && res.staleIgnored) {
+          promoteDraftClientGen(res.currentWatermark?.clientGen ?? writeStamp.clientGen);
+          const retryStamp = nextDraftWriteStamp();
+          res = await putDraft(cid, snapshot, bv, {
+            signal: abortController.signal,
+            clientGen: retryStamp.clientGen,
+            clientSeq: retryStamp.clientSeq,
+          });
+          contextStillCurrent = canCommitDraftWrite({
+            cancelled,
+            paused: Date.now() < moduleScopedPauseUntilRef.current,
+            capturedSeq,
+            currentSeq: writeSeqRef.current,
+            capturedCanvasId: cid,
+            currentCanvasId: canvasIdRef.current,
+            capturedBaseVersion: bv,
+            currentBaseVersion: baseVersionRef.current,
+            capturedResetVersion,
+            currentResetVersion: moduleScopedSnapshotResetVersion.current,
+          });
+        }
         if (!contextStillCurrent) {
           // 若仅因主版本保存暂停而未提交（上下文与序号均未变化）：
           // 服务端状态暂未知，失效基线等主保存结束后重对齐（四审 Claude R2：不误标 failed）
@@ -584,6 +615,13 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             hasDraftOnServerRef.current = true;
             setStatus('no_changes');
           }
+          return;
+        }
+        if (res.staleIgnored) {
+          // 重试后仍被忽略（例如有另一高代次页面持续并发写）：严禁假成功，保持未同步待重试并提示失败
+          lastSnapshotRef.current = null;
+          hasDraftOnServerRef.current = true;
+          setStatus('failed');
           return;
         }
         lastSnapshotRef.current = snapshot;
@@ -614,8 +652,15 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           ) {
             lastSnapshotRef.current = null;
             hasDraftOnServerRef.current = true;
-            setStatus('failed');
+            // 六审 Claude R3：pauseDraftAutosave 主动 abort 在途 tick 属于程序取消，不误报 failed
+            setStatus(abortController.signal.aborted ? 'no_changes' : 'failed');
           }
+          return;
+        }
+        if (abortController.signal.aborted) {
+          lastSnapshotRef.current = null;
+          hasDraftOnServerRef.current = true;
+          setStatus('no_changes');
           return;
         }
         const apiErr = err as ApiError;
@@ -746,7 +791,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         clientGen: writeStamp.clientGen,
         clientSeq: writeStamp.clientSeq,
       })
-        .then(() => {
+        .then((res) => {
           const contextStillCurrent = canCommitDraftWrite({
             cancelled,
             paused: Date.now() < moduleScopedPauseUntilRef.current,
@@ -760,6 +805,15 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             currentResetVersion: moduleScopedSnapshotResetVersion.current,
           });
           if (contextStillCurrent) {
+            // 六审 Codex R2 + Claude R1：卸载 PUT 若被服务端 staleIgnored，绝不推进基线也不报 saved；
+            // 提升本页代次并失效基线，回到前台或下轮 tick 自动重发覆盖
+            if (res.staleIgnored) {
+              promoteDraftClientGen(res.currentWatermark?.clientGen ?? writeStamp.clientGen);
+              lastSnapshotRef.current = null;
+              hasDraftOnServerRef.current = true;
+              setStatus('failed');
+              return;
+            }
             lastSnapshotRef.current = snapshot;
             hasDraftOnServerRef.current = true;
             // 三审 Claude R3：卸载通道成功写回时同步刷新保存时间与 saved 状态
@@ -836,10 +890,19 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     };
 
     const onVisibility = () => {
-      if (document.hidden) flushOnUnload();
+      if (document.hidden) {
+        flushOnUnload();
+      } else {
+        // 六审 Claude R1：标签页切回前台时自动同步/提升代次，使当前激活页拥有最高写代次
+        syncDraftClientGenFromStorage();
+      }
+    };
+    const onFocus = () => {
+      syncDraftClientGenFromStorage();
     };
     const onPagehide = () => flushOnUnload();
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('pagehide', onPagehide);
 
     return () => {
@@ -849,6 +912,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       // cancelled + seq 校验已阻止其污染状态，让在途草稿自然落库避免丢数据
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', onPagehide);
     };
     // 关键：不依赖 project / baseVersion；只在 enabled / canvasId 变化时重启

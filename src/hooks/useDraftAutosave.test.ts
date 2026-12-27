@@ -23,6 +23,12 @@ import {
   type UnloadFlushInput,
 } from './useDraftAutosave';
 import { buildPutDraftPayloadString } from '../api/canvases';
+import {
+  getDraftClientGen,
+  nextDraftWriteStamp,
+  promoteDraftClientGen,
+  syncDraftClientGenFromStorage,
+} from '../api/draftWriteFence';
 import { deepEqualStorageNodes } from './useMultiCanvas';
 import { loadDraft, serializeDraftBusinessSnapshot } from '../pages/DraftSandbox/persistence';
 import type { MultiCanvasProject } from '../types/flow';
@@ -670,6 +676,41 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       }),
     );
     assert.deepEqual(decision, { action: 'too_large' });
+  });
+
+  it('3. promoteDraftClientGen 与 syncDraftClientGenFromStorage 单调提升代次且重置本代次序号（六审 Claude R1）', () => {
+    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+    const store = new Map<string, string>();
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    try {
+      const gen1 = getDraftClientGen();
+      const s1 = nextDraftWriteStamp();
+      assert.equal(s1.clientGen, gen1);
+
+      // 收到更高服务端水位 → 提升代次并重置 seq=1
+      const higherWatermarkGen = gen1 + 50_000;
+      const gen2 = promoteDraftClientGen(higherWatermarkGen);
+      assert.ok(gen2 > higherWatermarkGen);
+      const s2 = nextDraftWriteStamp();
+      assert.equal(s2.clientGen, gen2);
+      assert.equal(s2.clientSeq, 1);
+
+      // 兄弟标签页把更高代次写入 localStorage → 切回前台 sync 自动提升
+      const siblingGen = gen2 + 100;
+      store.set('business-flow:draft-client-gen:v1', String(siblingGen));
+      const gen3 = syncDraftClientGenFromStorage();
+      assert.ok(gen3 > siblingGen);
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      } else {
+        (globalThis as Record<string, unknown>).localStorage = prevStorage;
+      }
+    }
   });
 });
 

@@ -124,13 +124,16 @@ draftsRouter.put(
       res.status(result.status!).json({
         error: result.error,
         message: result.message,
+        ...(result.currentWatermark ? { currentWatermark: result.currentWatermark } : {}),
       });
       return;
     }
     res.json({
       ok: true,
       savedAt: result.savedAt,
-      ...(result.staleIgnored ? { staleIgnored: true } : {}),
+      ...(result.staleIgnored
+        ? { staleIgnored: true, currentWatermark: result.currentWatermark }
+        : {}),
     });
   },
 );
@@ -167,7 +170,20 @@ draftsRouter.delete(
     }
 
     const user = req.user!;
-    deleteDraft({ userId: user.id, canvasId: cid, clientGen, clientSeq });
-    res.json({ ok: true });
+    const result = deleteDraft({ userId: user.id, canvasId: cid, clientGen, clientSeq });
+    if (!result.ok) {
+      res.status(result.status!).json({
+        error: result.error,
+        message: result.message,
+        ...(result.currentWatermark ? { currentWatermark: result.currentWatermark } : {}),
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      ...(result.staleIgnored
+        ? { staleIgnored: true, currentWatermark: result.currentWatermark }
+        : {}),
+    });
   },
 );

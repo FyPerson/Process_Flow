@@ -3,7 +3,7 @@
 
 import type { MultiCanvasProject } from '../types/flow.ts';
 import type { Conflict, SaveCanvasResultClient } from './canvases.types.ts';
-import { nextDraftWriteStamp } from './draftWriteFence';
+import { nextDraftWriteStamp, promoteDraftClientGen } from './draftWriteFence';
 
 const TOKEN_KEY = 'business-flow:jwt';
 
@@ -314,9 +314,22 @@ export function buildPutDraftPayloadString(input: {
   return JSON.stringify(payload);
 }
 
+export interface DraftWriteWatermarkClient {
+  clientGen: number;
+  clientSeq: number;
+}
+
+export interface PutDraftResponse {
+  ok: true;
+  savedAt: number;
+  staleIgnored?: boolean;
+  currentWatermark?: DraftWriteWatermarkClient;
+}
+
 /** 上传草稿；413 too large / 429 quota 通过 ApiError 抛出。
  *  keepalive=true 在 visibilitychange/pagehide 兜底场景下使用（判断点 5）。
- *  五审 Codex R1：透传跨重载单调 clientGen/clientSeq 供服务端事务内拦截乱序旧写，并支持 signal 取消被取代的普通 tick。 */
+ *  五/六审 Codex R1–R2 + Claude R1：透传跨重载单调 clientGen/clientSeq 供服务端事务内拦截乱序旧写，
+ *  返回 staleIgnored + currentWatermark 供存活客户端提升代次重发，绝不把被忽略的写入当成成功。 */
 export async function putDraft(
   canvasId: number,
   data: string,
@@ -327,8 +340,8 @@ export async function putDraft(
     clientGen?: number;
     clientSeq?: number;
   },
-): Promise<{ ok: true; savedAt: number; staleIgnored?: boolean }> {
-  return apiFetch<{ ok: true; savedAt: number; staleIgnored?: boolean }>(
+): Promise<PutDraftResponse> {
+  return apiFetch<PutDraftResponse>(
     `/api/canvases/${canvasId}/draft`,
     {
       method: 'PUT',
@@ -344,13 +357,27 @@ export async function putDraft(
   );
 }
 
-/** 删草稿（幂等；自动携带递增写代次/序号推进服务端防复活栅栏） */
+/** 删草稿（幂等；六审 Claude R2：若本存活标签页因代次落后被 staleIgnored，自动提升代次后重试一次确保明确删除落地） */
 export async function deleteDraft(canvasId: number): Promise<void> {
-  const { clientGen, clientSeq } = nextDraftWriteStamp();
-  await apiFetch<{ ok: true }>(
-    `/api/canvases/${canvasId}/draft?clientGen=${clientGen}&clientSeq=${clientSeq}`,
+  const first = nextDraftWriteStamp();
+  const res = await apiFetch<{
+    ok: true;
+    staleIgnored?: boolean;
+    currentWatermark?: DraftWriteWatermarkClient;
+  }>(
+    `/api/canvases/${canvasId}/draft?clientGen=${first.clientGen}&clientSeq=${first.clientSeq}`,
     {
       method: 'DELETE',
     },
   );
+  if (res.staleIgnored) {
+    promoteDraftClientGen(res.currentWatermark?.clientGen ?? first.clientGen);
+    const retry = nextDraftWriteStamp();
+    await apiFetch<{ ok: true }>(
+      `/api/canvases/${canvasId}/draft?clientGen=${retry.clientGen}&clientSeq=${retry.clientSeq}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  }
 }

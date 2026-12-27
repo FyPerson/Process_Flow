@@ -62,11 +62,21 @@ export interface DraftRow {
 
 export interface PutDraftResult {
   ok: boolean;
-  status?: 413 | 429;
-  error?: 'draft_too_large' | 'draft_quota_exceeded';
+  status?: 409 | 413 | 429;
+  error?: 'draft_too_large' | 'draft_quota_exceeded' | 'stale_draft_client';
   message?: string;
   savedAt?: number;
   staleIgnored?: boolean;
+  currentWatermark?: DraftWriteWatermark;
+}
+
+export interface DeleteDraftResult {
+  ok: boolean;
+  status?: 409;
+  error?: 'stale_draft_client';
+  message?: string;
+  staleIgnored?: boolean;
+  currentWatermark?: DraftWriteWatermark;
 }
 
 /** 获取草稿（不存在返 null） */
@@ -89,8 +99,9 @@ export function getDraft(input: { userId: number; canvasId: number }): DraftRow 
  * - 用户草稿数（含本次升级覆盖路径）≤ 200 → 429
  *   触达后服务端拒写，前端 toast 提示用户清理（不做 FIFO 自动清理，避免静默丢草稿）
  *
- * 注意 data 字节数算 Buffer.byteLength（UTF-8 多字节字符）；
- * route 层 express.json({ limit: 2mb }) 已在路由前拦了，service 层兜底再查一次防绕过
+ * 写代次栅栏（五/六审 Codex R1–R3 + Claude R1）：
+ * - 已为 (userId, canvasId) 建立水位后，无标记兼容请求返回 409 stale_draft_client，防止未刷新旧页覆写新草稿；
+ * - 携带过期 (clientGen, clientSeq) 时返回 ok:true + staleIgnored:true + currentWatermark，供存活页提升代次重发，已销毁旧页无法覆盖。
  */
 export function putDraft(input: {
   userId: number;
@@ -126,13 +137,22 @@ export function putDraft(input: {
       .prepare(`SELECT saved_at FROM drafts WHERE user_id=? AND canvas_id=?`)
       .get(input.userId, input.canvasId) as { saved_at: number } | undefined;
 
-    if (incomingWm !== null) {
-      const prev = draftWatermarkByKey.get(wmKey);
-      if (prev && isWatermarkStale(incomingWm, prev)) {
+    const prev = draftWatermarkByKey.get(wmKey);
+    if (prev) {
+      if (incomingWm === null) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          error: 'stale_draft_client' as const,
+          currentWatermark: prev,
+        };
+      }
+      if (isWatermarkStale(incomingWm, prev)) {
         return {
           ok: true as const,
           savedAt: existing?.saved_at ?? now,
           staleIgnored: true as const,
+          currentWatermark: prev,
           committedWrite: false as const,
         };
       }
@@ -168,7 +188,10 @@ export function putDraft(input: {
       message:
         result.error === 'draft_quota_exceeded'
           ? `draft quota exceeded (limit ${DRAFT_QUOTA_PER_USER}); please delete unused drafts`
-          : 'unknown error',
+          : result.error === 'stale_draft_client'
+            ? 'draft client version is outdated; please refresh the page'
+            : 'unknown error',
+      ...(result.error === 'stale_draft_client' ? { currentWatermark: result.currentWatermark } : {}),
     };
   }
   // 五审 Codex R6：仅在 SQLite 事务成功提交返回后再推进内存高水位，避免事务回滚误推进
@@ -178,32 +201,73 @@ export function putDraft(input: {
   return {
     ok: true,
     savedAt: result.savedAt,
-    ...(result.staleIgnored ? { staleIgnored: true } : {}),
+    ...(result.staleIgnored
+      ? { staleIgnored: true, currentWatermark: result.currentWatermark }
+      : {}),
   };
 }
 
-/** 删草稿（幂等，删不存在的返回 ok=true；传入写代次/序号时同步推进防复活栅栏） */
+/** 删草稿（幂等；六审 Codex R1/R3 + Claude R2：事务内统一校验高水位，过期 DELETE 禁删并返回 staleIgnored + currentWatermark） */
 export function deleteDraft(input: {
   userId: number;
   canvasId: number;
   clientGen?: number;
   clientSeq?: number;
-}): { ok: true } {
+}): DeleteDraftResult {
   const db = getDb();
+  const wmKey = `${input.userId}:${input.canvasId}`;
+  const incomingWm: DraftWriteWatermark | null =
+    input.clientGen !== undefined && input.clientSeq !== undefined
+      ? { clientGen: input.clientGen, clientSeq: input.clientSeq }
+      : null;
+
   const tx = db.transaction(() => {
+    const prev = draftWatermarkByKey.get(wmKey);
+    if (prev) {
+      if (incomingWm === null) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          error: 'stale_draft_client' as const,
+          currentWatermark: prev,
+        };
+      }
+      if (isWatermarkStale(incomingWm, prev)) {
+        return {
+          ok: true as const,
+          staleIgnored: true as const,
+          currentWatermark: prev,
+          committedDelete: false as const,
+        };
+      }
+    }
+
     db.prepare(`DELETE FROM drafts WHERE user_id=? AND canvas_id=?`).run(
       input.userId,
       input.canvasId,
     );
+    return { ok: true as const, staleIgnored: false as const, committedDelete: true as const };
   });
-  tx();
-  if (input.clientGen !== undefined && input.clientSeq !== undefined) {
-    advanceDraftWatermark(`${input.userId}:${input.canvasId}`, {
-      clientGen: input.clientGen,
-      clientSeq: input.clientSeq,
-    });
+
+  const result = tx();
+  if (!result.ok) {
+    return {
+      ok: false,
+      status: result.status,
+      error: result.error,
+      message: 'draft client version is outdated; please refresh the page',
+      currentWatermark: result.currentWatermark,
+    };
   }
-  return { ok: true };
+  if (result.committedDelete && incomingWm !== null) {
+    advanceDraftWatermark(wmKey, incomingWm);
+  }
+  return {
+    ok: true,
+    ...(result.staleIgnored
+      ? { staleIgnored: true, currentWatermark: result.currentWatermark }
+      : {}),
+  };
 }
 
 /** 计数：用户当前草稿数（用于配额展示） */
