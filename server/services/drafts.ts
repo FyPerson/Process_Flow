@@ -15,16 +15,11 @@ import { getDb } from '../db/index.ts';
 
 export const DRAFT_QUOTA_PER_USER = 200;
 export const DRAFT_DATA_MAX_BYTES = 2 * 1024 * 1024; // 2MB
-const MAX_WATERMARK_TRACKED_KEYS = 2000;
 
 export interface DraftWriteWatermark {
   clientGen: number;
   clientSeq: number;
 }
-
-// 五审 Codex R1 + R6：单实例内存写代次高水位（按 userId:canvasId 跨页重载与 DELETE 统一隔离），
-// 在 SQLite 事务内只读校验、仅在 tx() 成功提交返回后再推进，避免事务回滚污染水位。
-const draftWatermarkByKey = new Map<string, DraftWriteWatermark>();
 
 function isWatermarkStale(wm: DraftWriteWatermark, prev: DraftWriteWatermark): boolean {
   return (
@@ -33,23 +28,35 @@ function isWatermarkStale(wm: DraftWriteWatermark, prev: DraftWriteWatermark): b
   );
 }
 
-function advanceDraftWatermark(key: string, wm: DraftWriteWatermark): void {
-  const prev = draftWatermarkByKey.get(key);
-  if (prev && isWatermarkStale(wm, prev)) return;
-  if (draftWatermarkByKey.has(key)) {
-    draftWatermarkByKey.delete(key);
-  }
-  draftWatermarkByKey.set(key, wm);
-  if (draftWatermarkByKey.size > MAX_WATERMARK_TRACKED_KEYS) {
-    const oldest = draftWatermarkByKey.keys().next().value;
-    if (oldest !== undefined) {
-      draftWatermarkByKey.delete(oldest);
-    }
-  }
+function readDraftWatermark(
+  db: ReturnType<typeof getDb>,
+  userId: number,
+  canvasId: number,
+): DraftWriteWatermark | null {
+  const row = db
+    .prepare(
+      `SELECT client_gen, client_seq FROM draft_write_watermarks
+       WHERE user_id=? AND canvas_id=?`,
+    )
+    .get(userId, canvasId) as { client_gen: number; client_seq: number } | undefined;
+  return row ? { clientGen: row.client_gen, clientSeq: row.client_seq } : null;
 }
 
-export function resetDraftWatermarksForTesting(): void {
-  draftWatermarkByKey.clear();
+function upsertDraftWatermark(
+  db: ReturnType<typeof getDb>,
+  userId: number,
+  canvasId: number,
+  wm: DraftWriteWatermark,
+  now: number,
+): void {
+  db.prepare(
+    `INSERT INTO draft_write_watermarks (user_id, canvas_id, client_gen, client_seq, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, canvas_id) DO UPDATE
+     SET client_gen=excluded.client_gen,
+         client_seq=excluded.client_seq,
+         updated_at=excluded.updated_at`,
+  ).run(userId, canvasId, wm.clientGen, wm.clientSeq, now);
 }
 
 export interface DraftRow {
@@ -99,9 +106,9 @@ export function getDraft(input: { userId: number; canvasId: number }): DraftRow 
  * - 用户草稿数（含本次升级覆盖路径）≤ 200 → 429
  *   触达后服务端拒写，前端 toast 提示用户清理（不做 FIFO 自动清理，避免静默丢草稿）
  *
- * 写代次栅栏（五/六审 Codex R1–R3 + Claude R1）：
- * - 已为 (userId, canvasId) 建立水位后，无标记兼容请求返回 409 stale_draft_client，防止未刷新旧页覆写新草稿；
- * - 携带过期 (clientGen, clientSeq) 时返回 ok:true + staleIgnored:true + currentWatermark，供存活页提升代次重发，已销毁旧页无法覆盖。
+ * 写代次栅栏（七审 Codex R4：持久化于 SQLite draft_write_watermarks，与草稿写入同事务提交/回滚，PM2 重启不丢）：
+ * - 已为 (userId, canvasId) 建立水位后，无标记兼容请求返回 409 stale_draft_client；
+ * - 携带过期 (clientGen, clientSeq) 时不覆写数据库，返回 ok:true + staleIgnored:true + currentWatermark。
  */
 export function putDraft(input: {
   userId: number;
@@ -124,20 +131,18 @@ export function putDraft(input: {
 
   const db = getDb();
   const now = input.now ?? Date.now();
-  const wmKey = `${input.userId}:${input.canvasId}`;
   const incomingWm: DraftWriteWatermark | null =
     input.clientGen !== undefined && input.clientSeq !== undefined
       ? { clientGen: input.clientGen, clientSeq: input.clientSeq }
       : null;
 
-  // 单事务：跨重载/同会话/DELETE 后高水位校验 + 配额查 + upsert
-  // 仅在"新建草稿"时查配额；如果是覆盖现有草稿（同 user_id+canvas_id），不计入新增
+  // 单事务：持久化水位校验 + 配额查 + 草稿 upsert + 水位推进（同事务提交/回滚）
   const tx = db.transaction(() => {
     const existing = db
       .prepare(`SELECT saved_at FROM drafts WHERE user_id=? AND canvas_id=?`)
       .get(input.userId, input.canvasId) as { saved_at: number } | undefined;
 
-    const prev = draftWatermarkByKey.get(wmKey);
+    const prev = readDraftWatermark(db, input.userId, input.canvasId);
     if (prev) {
       if (incomingWm === null) {
         return {
@@ -153,7 +158,6 @@ export function putDraft(input: {
           savedAt: existing?.saved_at ?? now,
           staleIgnored: true as const,
           currentWatermark: prev,
-          committedWrite: false as const,
         };
       }
     }
@@ -176,7 +180,11 @@ export function putDraft(input: {
            saved_at=excluded.saved_at`,
     ).run(input.userId, input.canvasId, input.data, input.baseVersion, now);
 
-    return { ok: true as const, savedAt: now, staleIgnored: false as const, committedWrite: true as const };
+    if (incomingWm !== null) {
+      upsertDraftWatermark(db, input.userId, input.canvasId, incomingWm, now);
+    }
+
+    return { ok: true as const, savedAt: now, staleIgnored: false as const };
   });
 
   const result = tx();
@@ -194,10 +202,6 @@ export function putDraft(input: {
       ...(result.error === 'stale_draft_client' ? { currentWatermark: result.currentWatermark } : {}),
     };
   }
-  // 五审 Codex R6：仅在 SQLite 事务成功提交返回后再推进内存高水位，避免事务回滚误推进
-  if (result.committedWrite && incomingWm !== null) {
-    advanceDraftWatermark(wmKey, incomingWm);
-  }
   return {
     ok: true,
     savedAt: result.savedAt,
@@ -207,22 +211,23 @@ export function putDraft(input: {
   };
 }
 
-/** 删草稿（幂等；六审 Codex R1/R3 + Claude R2：事务内统一校验高水位，过期 DELETE 禁删并返回 staleIgnored + currentWatermark） */
+/** 删草稿（幂等；同事务校验并持久化推进防复活水位，过期 DELETE 禁删并返回 staleIgnored + currentWatermark） */
 export function deleteDraft(input: {
   userId: number;
   canvasId: number;
   clientGen?: number;
   clientSeq?: number;
+  now?: number;
 }): DeleteDraftResult {
   const db = getDb();
-  const wmKey = `${input.userId}:${input.canvasId}`;
+  const now = input.now ?? Date.now();
   const incomingWm: DraftWriteWatermark | null =
     input.clientGen !== undefined && input.clientSeq !== undefined
       ? { clientGen: input.clientGen, clientSeq: input.clientSeq }
       : null;
 
   const tx = db.transaction(() => {
-    const prev = draftWatermarkByKey.get(wmKey);
+    const prev = readDraftWatermark(db, input.userId, input.canvasId);
     if (prev) {
       if (incomingWm === null) {
         return {
@@ -237,7 +242,6 @@ export function deleteDraft(input: {
           ok: true as const,
           staleIgnored: true as const,
           currentWatermark: prev,
-          committedDelete: false as const,
         };
       }
     }
@@ -246,7 +250,10 @@ export function deleteDraft(input: {
       input.userId,
       input.canvasId,
     );
-    return { ok: true as const, staleIgnored: false as const, committedDelete: true as const };
+    if (incomingWm !== null) {
+      upsertDraftWatermark(db, input.userId, input.canvasId, incomingWm, now);
+    }
+    return { ok: true as const, staleIgnored: false as const };
   });
 
   const result = tx();
@@ -258,9 +265,6 @@ export function deleteDraft(input: {
       message: 'draft client version is outdated; please refresh the page',
       currentWatermark: result.currentWatermark,
     };
-  }
-  if (result.committedDelete && incomingWm !== null) {
-    advanceDraftWatermark(wmKey, incomingWm);
   }
   return {
     ok: true,

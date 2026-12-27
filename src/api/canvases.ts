@@ -3,7 +3,7 @@
 
 import type { MultiCanvasProject } from '../types/flow.ts';
 import type { Conflict, SaveCanvasResultClient } from './canvases.types.ts';
-import { nextDraftWriteStamp, promoteDraftClientGen } from './draftWriteFence';
+import { nextDraftWriteStamp, syncDraftClientGenFromStorage } from './draftWriteFence';
 
 const TOKEN_KEY = 'business-flow:jwt';
 
@@ -357,27 +357,37 @@ export async function putDraft(
   );
 }
 
-/** 删草稿（幂等；六审 Claude R2：若本存活标签页因代次落后被 staleIgnored，自动提升代次后重试一次确保明确删除落地） */
-export async function deleteDraft(canvasId: number): Promise<void> {
-  const first = nextDraftWriteStamp();
+export interface DeleteDraftResponse {
+  ok: true;
+  deleted: boolean;
+  staleIgnored?: boolean;
+  currentWatermark?: DraftWriteWatermarkClient;
+}
+
+/** 删草稿（幂等；七审 Codex R1/R3 + Claude R1/R2：
+ *  发起前先从 localStorage 同步激活页代次；若仍收到 staleIgnored，绝不自动提代重删较新草稿，
+ *  而是显式返回 deleted=false + staleIgnored=true 并打印告警。） */
+export async function deleteDraft(canvasId: number): Promise<DeleteDraftResponse> {
+  syncDraftClientGenFromStorage();
+  const stamp = nextDraftWriteStamp();
   const res = await apiFetch<{
     ok: true;
     staleIgnored?: boolean;
     currentWatermark?: DraftWriteWatermarkClient;
   }>(
-    `/api/canvases/${canvasId}/draft?clientGen=${first.clientGen}&clientSeq=${first.clientSeq}`,
+    `/api/canvases/${canvasId}/draft?clientGen=${stamp.clientGen}&clientSeq=${stamp.clientSeq}`,
     {
       method: 'DELETE',
     },
   );
   if (res.staleIgnored) {
-    promoteDraftClientGen(res.currentWatermark?.clientGen ?? first.clientGen);
-    const retry = nextDraftWriteStamp();
-    await apiFetch<{ ok: true }>(
-      `/api/canvases/${canvasId}/draft?clientGen=${retry.clientGen}&clientSeq=${retry.clientSeq}`,
-      {
-        method: 'DELETE',
-      },
-    );
+    console.warn('[draft] delete ignored as stale (newer draft/watermark exists)', res.currentWatermark);
+    return {
+      ok: true,
+      deleted: false,
+      staleIgnored: true,
+      currentWatermark: res.currentWatermark,
+    };
   }
+  return { ok: true, deleted: true };
 }

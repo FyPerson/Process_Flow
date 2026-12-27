@@ -39,7 +39,7 @@ import { signToken } from '../middleware/auth.ts';
 import { canvasesRouter } from './canvases.ts';
 import { draftsRouter } from './drafts.ts';
 import { hashPassword } from '../utils/password.ts';
-import { DRAFT_QUOTA_PER_USER, resetDraftWatermarksForTesting } from '../services/drafts.ts';
+import { DRAFT_QUOTA_PER_USER } from '../services/drafts.ts';
 import type { UserPublic } from '../types/user.ts';
 
 const __filename = url.fileURLToPath(import.meta.url);
@@ -73,7 +73,6 @@ beforeEach(async () => {
     db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8'));
   }
   setDbForTesting(db);
-  resetDraftWatermarksForTesting();
 
   const fixedHash = await hashPassword('test_password_8plus');
   const userStmt = db.prepare(
@@ -651,5 +650,33 @@ describe('P4B drafts 路由契约', () => {
     assert.equal(getRes.status, 200);
     const got = (await getRes.json()) as { draft: { data: string } };
     assert.equal(got.draft.data, modernData);
+  });
+
+  it('24. 写代次水位持久化在 SQLite draft_write_watermarks 表，与草稿同事务提交（七审 Codex R4：重启不丢）', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'durable-watermark');
+    const data = JSON.stringify({ durable: true });
+
+    const putRes = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data, baseVersion: 1, clientGen: 500, clientSeq: 7 }),
+    });
+    assert.equal(putRes.status, 200);
+
+    const row = db
+      .prepare('SELECT client_gen, client_seq FROM draft_write_watermarks WHERE user_id=? AND canvas_id=?')
+      .get(ALICE.id, cid) as { client_gen: number; client_seq: number } | undefined;
+    assert.deepEqual(row, { client_gen: 500, client_seq: 7 });
+
+    const delRes = await fetch(`${baseUrl}/api/canvases/${cid}/draft?clientGen=500&clientSeq=8`, {
+      method: 'DELETE',
+      headers: authHeader(ALICE),
+    });
+    assert.equal(delRes.status, 200);
+
+    const rowAfterDel = db
+      .prepare('SELECT client_gen, client_seq FROM draft_write_watermarks WHERE user_id=? AND canvas_id=?')
+      .get(ALICE.id, cid) as { client_gen: number; client_seq: number } | undefined;
+    assert.deepEqual(rowAfterDel, { client_gen: 500, client_seq: 8 });
   });
 });

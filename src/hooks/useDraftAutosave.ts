@@ -132,6 +132,49 @@ export function shouldEagerRebaseline(input: {
   return input.lastSnapshot === null && !input.hasDraftOnServer && !input.hasInflightWrite;
 }
 
+export type DraftBlockReason = 'too_large' | 'quota' | 'stale';
+
+export interface DraftWriteOutcomeInput {
+  staleIgnored: boolean;
+  watermarkGen?: number;
+  sentSnapshot: string;
+  currentSnapshot: string | null;
+}
+
+export type DraftWriteOutcome =
+  | {
+      kind: 'stale_conflict';
+      blockSnapshot: string;
+      watermarkFloor: number;
+    }
+  | {
+      kind: 'committed';
+      lastSnapshot: string;
+      /** 仅当最新画布内容仍等于本次落库快照时才更新顶栏 saved，防止旧 tick 覆盖后续大快照离页的 failed 提示（七审 Codex R5） */
+      markSaved: boolean;
+    };
+
+/**
+ * 统一解析草稿 PUT 正常回包（七审 Codex R2 + R5 + Claude R4）：
+ * - staleIgnored=true：绝不自动重放被拒绝的历史快照，也不报 saved；仅阻塞该历史快照并记录水位下界，
+ *   待用户在本页产生新编辑意图（快照变化）时再提代写入新内容。
+ * - staleIgnored=false：推进 lastSnapshot；仅在当前画布快照仍等于本次发送快照时置 saved。
+ */
+export function resolveDraftWriteOutcome(input: DraftWriteOutcomeInput): DraftWriteOutcome {
+  if (input.staleIgnored) {
+    return {
+      kind: 'stale_conflict',
+      blockSnapshot: input.sentSnapshot,
+      watermarkFloor: input.watermarkGen ?? 0,
+    };
+  }
+  return {
+    kind: 'committed',
+    lastSnapshot: input.sentSnapshot,
+    markSaved: input.currentSnapshot === input.sentSnapshot,
+  };
+}
+
 export interface UnloadFlushInput {
   paused: boolean;
   hasProject: boolean;
@@ -143,7 +186,7 @@ export interface UnloadFlushInput {
   lastSnapshot: string | null;
   resetPending: boolean;
   blockedSnapshot: string | null;
-  blockedReason: 'too_large' | 'quota' | null;
+  blockedReason: DraftBlockReason | null;
   /** 当前正在进行的 keepalive 卸载 PUT 内容键（用于 visibilitychange+pagehide 去重，不阻挡不同快照） */
   inflightUnloadKey: string | null;
   /** 最近一次发出且尚未完成的草稿写入键（tick 或 unload），防止在途 B 时撤销回旧基线 A 被误判已同步 */
@@ -165,7 +208,7 @@ export interface TickSyncInput {
   lastSnapshot: string | null;
   resetPending: boolean;
   blockedSnapshot: string | null;
-  blockedReason: 'too_large' | 'quota' | null;
+  blockedReason: DraftBlockReason | null;
   activeUnloadKey: string | null;
   inflightWriteKey: string | null;
   currentFlushKey: string;
@@ -356,9 +399,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
   const lastCanvasIdRef = useRef<number | null>(canvasId);
   // 监听主版本保存触发的 snapshot 重置（resetDraftAutosaveSnapshot 调用后重抓基线）
   const lastSeenResetVersionRef = useRef<number>(moduleScopedSnapshotResetVersion.current);
-  // codex P4 二审 #2：413/429 后阻塞同 snapshot 重试，等 snapshot 变化或 reset 清阻塞
+  // codex P4 二审 #2 + 七审 Codex R2：413/429/stale 后阻塞同 snapshot 自动重发，等用户产生新编辑（snapshot 变化）或 reset 清阻塞
   const blockedSnapshotRef = useRef<string | null>(null);
-  const blockedReasonRef = useRef<'too_large' | 'quota' | null>(null);
+  const blockedReasonRef = useRef<DraftBlockReason | null>(null);
+  // 七审 Codex R2：仅记录服务端最新水位下界，不立即自动重放被拒历史快照；待用户在本页产生新编辑时再提代写入
+  const pendingWatermarkFloorRef = useRef<number>(0);
   useEffect(() => {
     projectRef.current = project;
   }, [project]);
@@ -388,6 +433,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
+      pendingWatermarkFloorRef.current = 0;
       // 六审 Codex R4：切换画布时清零上一张画布的保存时间与状态，防干净画布 B 沿用 A 的 saved 状态
       setLastSavedAt(null);
       setStatus('idle');
@@ -421,6 +467,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
+      pendingWatermarkFloorRef.current = 0;
       // 四审 Claude R2：主版本保存/重置后一并收敛 saving / failed / too_large / quota 为 no_changes
       setStatus((prev) =>
         prev === 'saving' || prev === 'failed' || prev === 'too_large' || prev === 'quota'
@@ -460,6 +507,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
+      pendingWatermarkFloorRef.current = 0;
       return;
     }
     if (canvasId === null) {
@@ -545,7 +593,12 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         hasDraftOnServerRef.current = false;
       }
 
-      // snapshot 变化或 reset 消费 → 清旧阻塞与被取代的旧卸载去重记录，签发新写序号与跨重载令牌
+      // snapshot 变化或 reset 消费 → 清旧阻塞与被取代的旧卸载去重记录；
+      // 若先前发生过跨页 stale 冲突且当前已是用户的新编辑，此时再提升 clientGen 并写入新内容（七审 Codex R2）
+      if (pendingWatermarkFloorRef.current > 0) {
+        promoteDraftClientGen(pendingWatermarkFloorRef.current);
+        pendingWatermarkFloorRef.current = 0;
+      }
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
       inflightUnloadRef.current = null;
@@ -560,12 +613,12 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = activeWrite;
       setStatus('saving');
       try {
-        let res = await putDraft(cid, snapshot, bv, {
+        const res = await putDraft(cid, snapshot, bv, {
           signal: abortController.signal,
           clientGen: writeStamp.clientGen,
           clientSeq: writeStamp.clientSeq,
         });
-        let contextStillCurrent = canCommitDraftWrite({
+        const contextStillCurrent = canCommitDraftWrite({
           cancelled,
           paused: Date.now() < moduleScopedPauseUntilRef.current,
           capturedSeq,
@@ -577,29 +630,6 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           capturedResetVersion,
           currentResetVersion: moduleScopedSnapshotResetVersion.current,
         });
-        // 六审 Codex R2 + Claude R1：存活标签页若因代次落后被服务端 staleIgnored，
-        // 绝不标记 saved 也不推进基线；先提升 clientGen 至高于服务端水位并立即重发一次
-        if (contextStillCurrent && res.staleIgnored) {
-          promoteDraftClientGen(res.currentWatermark?.clientGen ?? writeStamp.clientGen);
-          const retryStamp = nextDraftWriteStamp();
-          res = await putDraft(cid, snapshot, bv, {
-            signal: abortController.signal,
-            clientGen: retryStamp.clientGen,
-            clientSeq: retryStamp.clientSeq,
-          });
-          contextStillCurrent = canCommitDraftWrite({
-            cancelled,
-            paused: Date.now() < moduleScopedPauseUntilRef.current,
-            capturedSeq,
-            currentSeq: writeSeqRef.current,
-            capturedCanvasId: cid,
-            currentCanvasId: canvasIdRef.current,
-            capturedBaseVersion: bv,
-            currentBaseVersion: baseVersionRef.current,
-            capturedResetVersion,
-            currentResetVersion: moduleScopedSnapshotResetVersion.current,
-          });
-        }
         if (!contextStillCurrent) {
           // 若仅因主版本保存暂停而未提交（上下文与序号均未变化）：
           // 服务端状态暂未知，失效基线等主保存结束后重对齐（四审 Claude R2：不误标 failed）
@@ -617,17 +647,31 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           }
           return;
         }
-        if (res.staleIgnored) {
-          // 重试后仍被忽略（例如有另一高代次页面持续并发写）：严禁假成功，保持未同步待重试并提示失败
-          lastSnapshotRef.current = null;
-          hasDraftOnServerRef.current = true;
+        const currentSnapshot =
+          projectRef.current !== null ? canonicalizeProject(projectRef.current) : null;
+        const outcome = resolveDraftWriteOutcome({
+          staleIgnored: Boolean(res.staleIgnored),
+          watermarkGen: res.currentWatermark?.clientGen ?? writeStamp.clientGen,
+          sentSnapshot: snapshot,
+          currentSnapshot,
+        });
+        if (outcome.kind === 'stale_conflict') {
+          // 七审 Codex R2：禁止自动重放被拒旧快照，阻塞同快照并提示失败，保留未同步状态待用户新编辑
+          blockedSnapshotRef.current = outcome.blockSnapshot;
+          blockedReasonRef.current = 'stale';
+          pendingWatermarkFloorRef.current = Math.max(
+            pendingWatermarkFloorRef.current,
+            outcome.watermarkFloor,
+          );
           setStatus('failed');
           return;
         }
-        lastSnapshotRef.current = snapshot;
+        lastSnapshotRef.current = outcome.lastSnapshot;
         hasDraftOnServerRef.current = true;
-        setLastSavedAt(Date.now());
-        setStatus('saved');
+        if (outcome.markSaved) {
+          setLastSavedAt(Date.now());
+          setStatus('saved');
+        }
       } catch (err) {
         const contextStillCurrent = canCommitDraftWrite({
           cancelled,
@@ -775,7 +819,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         lastSnapshotRef.current = null;
         hasDraftOnServerRef.current = false;
       }
-      // 确认在 keepalive 容量内后再取消被取代的在途普通 tick，同时携单调 (clientGen, clientSeq) 由服务端兜底
+      // 确认在 keepalive 容量内后再取消被取代的在途普通 tick；若用户已产生新编辑则先消费挂起的水位下界
+      if (pendingWatermarkFloorRef.current > 0) {
+        promoteDraftClientGen(pendingWatermarkFloorRef.current);
+        pendingWatermarkFloorRef.current = 0;
+      }
       tickAbortRef.current?.abort();
       tickAbortRef.current = null;
       blockedSnapshotRef.current = null;
@@ -805,20 +853,31 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             currentResetVersion: moduleScopedSnapshotResetVersion.current,
           });
           if (contextStillCurrent) {
-            // 六审 Codex R2 + Claude R1：卸载 PUT 若被服务端 staleIgnored，绝不推进基线也不报 saved；
-            // 提升本页代次并失效基线，回到前台或下轮 tick 自动重发覆盖
-            if (res.staleIgnored) {
-              promoteDraftClientGen(res.currentWatermark?.clientGen ?? writeStamp.clientGen);
-              lastSnapshotRef.current = null;
-              hasDraftOnServerRef.current = true;
+            const currentSnapshot =
+              projectRef.current !== null ? canonicalizeProject(projectRef.current) : null;
+            const outcome = resolveDraftWriteOutcome({
+              staleIgnored: Boolean(res.staleIgnored),
+              watermarkGen: res.currentWatermark?.clientGen ?? writeStamp.clientGen,
+              sentSnapshot: snapshot,
+              currentSnapshot,
+            });
+            if (outcome.kind === 'stale_conflict') {
+              // 七审 Codex R2：禁止自动重放被拒旧快照，阻塞同快照并置 failed，仅记录水位下界供后续新编辑提代
+              blockedSnapshotRef.current = outcome.blockSnapshot;
+              blockedReasonRef.current = 'stale';
+              pendingWatermarkFloorRef.current = Math.max(
+                pendingWatermarkFloorRef.current,
+                outcome.watermarkFloor,
+              );
               setStatus('failed');
               return;
             }
-            lastSnapshotRef.current = snapshot;
+            lastSnapshotRef.current = outcome.lastSnapshot;
             hasDraftOnServerRef.current = true;
-            // 三审 Claude R3：卸载通道成功写回时同步刷新保存时间与 saved 状态
-            setLastSavedAt(Date.now());
-            setStatus('saved');
+            if (outcome.markSaved) {
+              setLastSavedAt(Date.now());
+              setStatus('saved');
+            }
           } else if (
             !cancelled &&
             writeSeqRef.current === capturedSeq &&

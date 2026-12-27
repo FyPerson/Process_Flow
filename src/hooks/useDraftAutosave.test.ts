@@ -17,12 +17,13 @@ import {
   canonicalizeProject,
   evaluateTickSync,
   evaluateUnloadFlush,
+  resolveDraftWriteOutcome,
   shouldEagerRebaseline,
   type DraftWriteCommitCheckInput,
   type TickSyncInput,
   type UnloadFlushInput,
 } from './useDraftAutosave';
-import { buildPutDraftPayloadString } from '../api/canvases';
+import { buildPutDraftPayloadString, deleteDraft as apiDeleteDraft } from '../api/canvases';
 import {
   getDraftClientGen,
   nextDraftWriteStamp,
@@ -705,6 +706,121 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       const gen3 = syncDraftClientGenFromStorage();
       assert.ok(gen3 > siblingGen);
     } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      } else {
+        (globalThis as Record<string, unknown>).localStorage = prevStorage;
+      }
+    }
+  });
+
+  it('4. resolveDraftWriteOutcome：staleIgnored 绝不重放且阻塞原快照；旧 tick 回包遇新编辑不误标 saved（七审 Codex R2/R5）', () => {
+    const stale = resolveDraftWriteOutcome({
+      staleIgnored: true,
+      watermarkGen: 500,
+      sentSnapshot: '{"v":"A"}',
+      currentSnapshot: '{"v":"A"}',
+    });
+    assert.deepEqual(stale, {
+      kind: 'stale_conflict',
+      blockSnapshot: '{"v":"A"}',
+      watermarkFloor: 500,
+    });
+
+    // 被 stale 阻塞的同一历史快照 → tick 与卸载均不自动重放，用户产生新编辑 B 后才解除阻塞
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          dirty: true,
+          lastSnapshot: '{"v":"0"}',
+          snapshot: '{"v":"A"}',
+          blockedSnapshot: '{"v":"A"}',
+          blockedReason: 'stale',
+        }),
+      ),
+      { action: 'blocked' },
+    );
+    assert.deepEqual(
+      evaluateUnloadFlush(
+        mkUnloadInput({
+          dirty: true,
+          lastSnapshot: '{"v":"0"}',
+          snapshot: '{"v":"A"}',
+          blockedSnapshot: '{"v":"A"}',
+          blockedReason: 'stale',
+        }),
+      ),
+      { action: 'skip' },
+    );
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          dirty: true,
+          lastSnapshot: '{"v":"0"}',
+          snapshot: '{"v":"B"}',
+          blockedSnapshot: '{"v":"A"}',
+          blockedReason: 'stale',
+        }),
+      ),
+      { action: 'put', consumeReset: false },
+    );
+
+    // Codex R5：tick 发送 A 期间用户继续编辑为超阈值大快照 B → A 成功后仅更新 lastSnapshot=A，不将状态覆盖为 saved
+    assert.deepEqual(
+      resolveDraftWriteOutcome({
+        staleIgnored: false,
+        sentSnapshot: '{"v":"A"}',
+        currentSnapshot: '{"v":"B-large"}',
+      }),
+      {
+        kind: 'committed',
+        lastSnapshot: '{"v":"A"}',
+        markSaved: false,
+      },
+    );
+    assert.deepEqual(
+      resolveDraftWriteOutcome({
+        staleIgnored: false,
+        sentSnapshot: '{"v":"A"}',
+        currentSnapshot: '{"v":"A"}',
+      }),
+      {
+        kind: 'committed',
+        lastSnapshot: '{"v":"A"}',
+        markSaved: true,
+      },
+    );
+  });
+
+  it('5. 客户端 deleteDraft 收到 staleIgnored 时绝不自动提代二次重删，明确返回 deleted=false（七审 Codex R1/R3 + Claude R1/R2）', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+    const store = new Map<string, string>();
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          staleIgnored: true,
+          currentWatermark: { clientGen: 9999999999999, clientSeq: 5 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await apiDeleteDraft(42);
+      assert.equal(calls.length, 1, 'must NOT auto-retry DELETE on staleIgnored');
+      assert.equal(res.deleted, false);
+      assert.equal(res.staleIgnored, true);
+    } finally {
+      globalThis.fetch = prevFetch;
       if (prevStorage === undefined) {
         delete (globalThis as Record<string, unknown>).localStorage;
       } else {
