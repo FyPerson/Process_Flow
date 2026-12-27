@@ -22,6 +22,7 @@ import {
   type UnloadFlushInput,
 } from './useDraftAutosave';
 import { deepEqualStorageNodes } from './useMultiCanvas';
+import { serializeDraftBusinessSnapshot } from '../pages/DraftSandbox/persistence';
 import type { MultiCanvasProject } from '../types/flow';
 
 type FlowNode = MultiCanvasProject['sheets'][number]['nodes'][number];
@@ -121,7 +122,6 @@ describe('canonicalizeProject (P4D 判断点 1)', () => {
 function mkUnloadInput(overrides: Partial<UnloadFlushInput> = {}): UnloadFlushInput {
   return {
     paused: false,
-    inflight: false,
     hasProject: true,
     canvasId: 10,
     baseVersion: 3,
@@ -132,17 +132,17 @@ function mkUnloadInput(overrides: Partial<UnloadFlushInput> = {}): UnloadFlushIn
     resetPending: false,
     blockedSnapshot: null,
     blockedReason: null,
-    lastFlushedKey: null,
+    inflightUnloadKey: null,
+    inflightWriteKey: null,
     bytes: 128,
     maxBytes: 60 * 1024,
     ...overrides,
   };
 }
 
-describe('evaluateUnloadFlush (债务 #44 + 双外审：无编辑不发草稿 + 阻塞一致 + 双发去重)', () => {
-  it('1. 暂停 / 在途 / 缺上下文 → skip', () => {
+describe('evaluateUnloadFlush (债务 #44 + 三审：无编辑不发草稿 + 细粒度在途协调 + 阻塞一致)', () => {
+  it('1. 暂停 / 缺上下文 → skip', () => {
     assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ paused: true, dirty: true, lastSnapshot: null })), { action: 'skip' });
-    assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ inflight: true, dirty: true, lastSnapshot: null })), { action: 'skip' });
     assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ hasProject: false, dirty: true })), { action: 'skip' });
     assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ canvasId: null, dirty: true })), { action: 'skip' });
     assert.deepEqual(evaluateUnloadFlush(mkUnloadInput({ baseVersion: null, dirty: true })), { action: 'skip' });
@@ -162,7 +162,7 @@ describe('evaluateUnloadFlush (债务 #44 + 双外审：无编辑不发草稿 + 
     assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":2}', consumeReset: false });
   });
 
-  it('4. 内容与基线一致 → skip', () => {
+  it('4. 内容与基线一致且无冲突在途写入 → skip', () => {
     const res = evaluateUnloadFlush(
       mkUnloadInput({ lastSnapshot: '{"v":1}', snapshot: '{"v":1}', dirty: false }),
     );
@@ -193,9 +193,9 @@ describe('evaluateUnloadFlush (债务 #44 + 双外审：无编辑不发草稿 + 
     assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":3}', consumeReset: true });
   });
 
-  it('7. visibilitychange + pagehide 同一次离页连续触发 → 相同 flushKey 去重只发一次', () => {
+  it('7. visibilitychange + pagehide 同一次离页连续触发 → 相同 inflightUnloadKey 去重只发一次', () => {
     const first = evaluateUnloadFlush(
-      mkUnloadInput({ lastSnapshot: '{"v":1}', snapshot: '{"v":2}', dirty: true, lastFlushedKey: null }),
+      mkUnloadInput({ lastSnapshot: '{"v":1}', snapshot: '{"v":2}', dirty: true, inflightUnloadKey: null }),
     );
     assert.equal(first.action, 'flush');
     const second = evaluateUnloadFlush(
@@ -203,7 +203,8 @@ describe('evaluateUnloadFlush (债务 #44 + 双外审：无编辑不发草稿 + 
         lastSnapshot: '{"v":1}',
         snapshot: '{"v":2}',
         dirty: true,
-        lastFlushedKey: first.action === 'flush' ? first.flushKey : null,
+        inflightUnloadKey: first.action === 'flush' ? first.flushKey : null,
+        inflightWriteKey: first.action === 'flush' ? first.flushKey : null,
       }),
     );
     assert.deepEqual(second, { action: 'skip' });
@@ -215,7 +216,8 @@ describe('evaluateUnloadFlush (债务 #44 + 双外审：无编辑不发草稿 + 
         lastSnapshot: '{"v":1}',
         snapshot: '{"v":4}',
         dirty: true,
-        lastFlushedKey: '10:3:{"v":2}',
+        inflightUnloadKey: '10:3:{"v":2}',
+        inflightWriteKey: '10:3:{"v":2}',
       }),
     );
     assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":4}', consumeReset: false });
@@ -285,6 +287,32 @@ describe('evaluateUnloadFlush (债务 #44 + 双外审：无编辑不发草稿 + 
       { action: 'flush', flushKey: '10:3:{"v":2}', consumeReset: true },
     );
   });
+
+  it('13. 普通 tick 发送 A 在途时用户继续编辑 B 立即离页 → 不被在途 A 阻挡，正常 keepalive flush B（三审 Codex R1）', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":0}',
+        snapshot: '{"v":2}',
+        dirty: true,
+        inflightUnloadKey: null,
+        inflightWriteKey: '10:3:{"v":1}',
+      }),
+    );
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":2}', consumeReset: false });
+  });
+
+  it('14. 基线 A → 在途 B → 回包前撤销回 A 并立即离页 → 发现冲突在途 B，禁止按旧基线跳过，必须补发 A（三审 Codex R2）', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":1}',
+        dirty: true,
+        inflightUnloadKey: '10:3:{"v":2}',
+        inflightWriteKey: '10:3:{"v":2}',
+      }),
+    );
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":1}', consumeReset: false });
+  });
 });
 
 function mkTickInput(overrides: Partial<TickSyncInput> = {}): TickSyncInput {
@@ -297,13 +325,14 @@ function mkTickInput(overrides: Partial<TickSyncInput> = {}): TickSyncInput {
     resetPending: false,
     blockedSnapshot: null,
     blockedReason: null,
-    activeFlushKey: null,
+    activeUnloadKey: null,
+    inflightWriteKey: null,
     currentFlushKey: `10:3:${snapshot}`,
     ...overrides,
   };
 }
 
-describe('evaluateTickSync (外审 R1 + 二审 Claude R2 / Codex R2-R3)', () => {
+describe('evaluateTickSync (三审 Codex R1–R3 + Claude R2–R5)', () => {
   it('1. resetPending & !dirty → rebaseline 并消费 reset', () => {
     assert.deepEqual(
       evaluateTickSync(mkTickInput({ resetPending: true, dirty: false, snapshot: '{"v":2}' })),
@@ -382,7 +411,8 @@ describe('evaluateTickSync (外审 R1 + 二审 Claude R2 / Codex R2-R3)', () => 
           dirty: true,
           lastSnapshot: '{"v":1}',
           snapshot: '{"v":2}',
-          activeFlushKey: '10:3:{"v":2}',
+          activeUnloadKey: '10:3:{"v":2}',
+          inflightWriteKey: '10:3:{"v":2}',
           currentFlushKey: '10:3:{"v":2}',
         }),
       ),
@@ -394,12 +424,67 @@ describe('evaluateTickSync (外审 R1 + 二审 Claude R2 / Codex R2-R3)', () => 
           dirty: true,
           lastSnapshot: '{"v":1}',
           snapshot: '{"v":3}',
-          activeFlushKey: '10:3:{"v":2}',
+          activeUnloadKey: '10:3:{"v":2}',
+          inflightWriteKey: '10:3:{"v":2}',
           currentFlushKey: '10:3:{"v":3}',
         }),
       ),
       { action: 'put', consumeReset: false },
     );
+  });
+
+  it('8. 基线 A → 在途 B → 撤销回 A 且 tick 触发 → 发现冲突在途 B，不得判 no_changes，必须补发 A（三审 Codex R2）', () => {
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          dirty: true,
+          lastSnapshot: '{"v":1}',
+          snapshot: '{"v":1}',
+          activeUnloadKey: '10:3:{"v":2}',
+          inflightWriteKey: '10:3:{"v":2}',
+          currentFlushKey: '10:3:{"v":1}',
+        }),
+      ),
+      { action: 'put', consumeReset: false },
+    );
+  });
+});
+
+describe('serializeDraftBusinessSnapshot (三审 Codex R4 + Claude R2：过滤选中/测量等运行时字段)', () => {
+  it('1. 仅 selected / dragging / measured 变化 → 业务快照不变，不误触发写盘与存储满拦截', () => {
+    const baseNodes = [
+      { id: 'n1', type: 'step', position: { x: 100, y: 200 }, data: { label: '步骤' } },
+    ];
+    const selectedNodes = [
+      {
+        id: 'n1',
+        type: 'step',
+        position: { x: 100, y: 200 },
+        data: { label: '步骤' },
+        selected: true,
+        dragging: false,
+        measured: { width: 120, height: 48 },
+      },
+    ];
+    const baseEdges = [{ id: 'e1', source: 'n1', target: 'n1', sourceHandle: 'r', targetHandle: 'l' }];
+    const selectedEdges = [
+      { id: 'e1', source: 'n1', target: 'n1', sourceHandle: 'r', targetHandle: 'l', selected: true },
+    ];
+    assert.equal(
+      serializeDraftBusinessSnapshot(baseNodes, baseEdges),
+      serializeDraftBusinessSnapshot(selectedNodes, selectedEdges),
+    );
+  });
+
+  it('2. 真实内容改动（改文字 / 移位置 / 改连线文字）→ 业务快照变化，正常触发持久化', () => {
+    const a = [{ id: 'n1', type: 'step', position: { x: 100, y: 200 }, data: { label: '步骤' } }];
+    const renamed = [{ id: 'n1', type: 'step', position: { x: 100, y: 200 }, data: { label: '审批' } }];
+    const moved = [{ id: 'n1', type: 'step', position: { x: 150, y: 200 }, data: { label: '步骤' } }];
+    assert.notEqual(serializeDraftBusinessSnapshot(a, []), serializeDraftBusinessSnapshot(renamed, []));
+    assert.notEqual(serializeDraftBusinessSnapshot(a, []), serializeDraftBusinessSnapshot(moved, []));
+    const e1 = [{ id: 'e1', source: 'n1', target: 'n2', label: '是' }];
+    const e2 = [{ id: 'e1', source: 'n1', target: 'n2', label: '否' }];
+    assert.notEqual(serializeDraftBusinessSnapshot(a, e1), serializeDraftBusinessSnapshot(a, e2));
   });
 });
 

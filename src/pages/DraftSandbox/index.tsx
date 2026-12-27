@@ -37,7 +37,7 @@ import '@xyflow/react/dist/style.css';
 import { newNodeId, newEdgeId } from '../../utils/ids';
 import { exportCanvasAsPng } from '../../utils/export-image';
 import { DraftNode, DraftNodeType, DraftNodeData, DraftNodeRenameContext } from './DraftNode';
-import { loadDraft, saveDraft } from './persistence';
+import { loadDraft, saveDraft, serializeDraftBusinessSnapshot } from './persistence';
 import { useDraftHistory } from './useDraftHistory';
 
 const CAPACITY_WARNING_THRESHOLD = 100;
@@ -208,8 +208,11 @@ function DraftSandboxInner() {
   // - 仅当 saveDraft 返回 ok=true 时才清零 hasPendingSaveRef，写入失败保持 true 确保返回登录仍拦截确认
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingSaveRef = useRef(false);
-  // 双外审 Claude R1：仅在首次编辑前跳过初始挂载，避免将来历史栈若复用初始引用时漏存“撤销回初始态”
-  const hasChangedRef = useRef(false);
+  // 三审 Codex R4 + Claude R1/R2：记录最近一次与 localStorage 一致的业务内容快照（排除 selected/measured/dragging 等运行时字段）
+  // 既兼容 StrictMode 双挂载、避免纯选中/测量触发误写盘与误拦截，也保证落盘后再撤销回初始内容时正常落盘
+  const lastPersistedContentRef = useRef<string>(
+    serializeDraftBusinessSnapshot(initialSnapshot.nodes, initialSnapshot.edges),
+  );
 
   const flushPendingSave = useCallback((updateState = true) => {
     if (saveTimerRef.current) {
@@ -217,8 +220,10 @@ function DraftSandboxInner() {
       saveTimerRef.current = null;
     }
     if (!hasPendingSaveRef.current) return null;
+    const contentKey = serializeDraftBusinessSnapshot(nodesRef.current, edgesRef.current);
     const result = saveDraft(nodesRef.current, edgesRef.current);
     if (result.ok) {
+      lastPersistedContentRef.current = contentKey;
       hasPendingSaveRef.current = false;
     }
     if (updateState) {
@@ -230,18 +235,19 @@ function DraftSandboxInner() {
   useEffect(() => {
     nodesRef.current = nodes;
     edgesRef.current = edges;
-    // 严格引用比对初始挂载态（仅首次改动前跳过），避免 StrictMode 双执行 effect 触发无改动落盘，
-    // 同时确保编辑后再撤销回初始态仍照常落盘
-    if (!hasChangedRef.current && nodes === initialSnapshot.nodes && edges === initialSnapshot.edges) {
+    const contentKey = serializeDraftBusinessSnapshot(nodes, edges);
+    if (contentKey === lastPersistedContentRef.current) {
+      hasPendingSaveRef.current = false;
       return;
     }
-    hasChangedRef.current = true;
     hasPendingSaveRef.current = true;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
+      const latestKey = serializeDraftBusinessSnapshot(nodesRef.current, edgesRef.current);
       const result = saveDraft(nodesRef.current, edgesRef.current);
       if (result.ok) {
+        lastPersistedContentRef.current = latestKey;
         hasPendingSaveRef.current = false;
       }
       // D-8 M3：写入失败 → setStorageError 触发顶栏黄字降级提示，同时保留 hasPendingSaveRef=true
@@ -254,14 +260,14 @@ function DraftSandboxInner() {
         saveTimerRef.current = null;
       }
     };
-  }, [nodes, edges, initialSnapshot]);
+  }, [nodes, edges]);
 
   // 离页（关 tab / 刷新 / 隐藏）与组件卸载（SPA 路由切换）时同步落盘未完成的 debounce 保存
-  // 外审 R3：visibilitychange 期间组件仍挂载，传 updateState=true 使失败降级提示立即可见；
-  // 二审 Codex R4 折中兜底：在现有 <BrowserRouter> 下补充 beforeunload——仅当同步落盘实际失败时拦截关页/刷新
+  // 三审 Codex R5 + Claude R1：beforeunload 与 visibilitychange 期间组件仍挂载，均传 updateState=true，
+  // 确保用户在 500ms 内触发刷新且落盘失败后选择“留下”时，顶栏黄色降级提示立即可见
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      const result = flushPendingSave(false);
+      const result = flushPendingSave(true);
       if (result && !result.ok) {
         e.preventDefault();
         e.returnValue = '';

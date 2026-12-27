@@ -54,6 +54,31 @@ export function loadDraft(): DraftSandboxState | null {
 }
 
 /**
+ * 提取并序列化 DraftSandbox 的稳定业务快照（忽略 React Flow 的 selected / measured / dragging 等运行时 UI 字段）。
+ * 三审 Codex R4 + Claude R2：用于区分真实内容改动与纯选中/测量，避免无编辑时在存储满状态下误弹拦截或无效写盘。
+ */
+export function serializeDraftBusinessSnapshot(
+  nodes: Node<DraftNodeData>[],
+  edges: Edge[],
+): string {
+  const cleanNodes = nodes.map((n) => ({
+    id: n.id,
+    type: n.type ?? 'step',
+    position: { x: n.position.x, y: n.position.y },
+    data: n.data,
+  }));
+  const cleanEdges = edges.map((e) => ({
+    id: e.id,
+    source: e.source,
+    target: e.target,
+    sourceHandle: e.sourceHandle ?? null,
+    targetHandle: e.targetHandle ?? null,
+    label: e.label ?? null,
+  }));
+  return JSON.stringify({ nodes: cleanNodes, edges: cleanEdges });
+}
+
+/**
  * 写入 localStorage。返回 SaveResult 让 caller 据此 UI 降级提示（D-8 M3）
  * 失败场景：localStorage 配额满 / 浏览器禁用 / JSON.stringify 失败
  * 失败时 console warn 不抛错（caller 继续工作）

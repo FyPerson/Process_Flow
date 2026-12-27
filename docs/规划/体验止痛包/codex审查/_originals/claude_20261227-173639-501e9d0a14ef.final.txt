@@ -1,0 +1,54 @@
+{
+  "verdict": "allow_with_conditions",
+  "summary": "静态复核未发现 critical/high 问题。二审意见在所附代码中均有对应实现：writeSeqRef 与 canCommitDraftWrite 能拦截过期回包，reset 与阻塞的清理在 tick 和卸载两条路径上一致，未见阻塞死锁；!dirty 且未写过草稿时不再发 PUT；hasChangedRef 与 deepClone 历史栈联动正确；deploy.ps1 探活重试逻辑正确，失败仍 exit 1。剩余 5 个 low 问题，均为窄窗口或提示不准确，可列入后续修复，不必阻断本次热修。放行前请先核对一项：附录 A 声称是 updateSheetData，实际贴的是重命名画布的尾部和 duplicateSheet，因此“判等时 return prev 且不调 markDirty、真实编辑必调 markDirty”无法从材料确认，而新的 dirty 门控依赖这一前提。浏览器后退离开 /draft 无确认，按项目既定范围视为已接受的残余风险。本结论不构成生产授权。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "low",
+      "location": "src/pages/DraftSandbox/index.tsx：onBeforeUnload 与 flushPendingSave",
+      "evidence": "onBeforeUnload 调用 flushPendingSave(false)。该函数先清除 saveTimerRef，失败时因 updateState=false 不调用 setStorageError。",
+      "problem": "用户编辑后 500ms 内刷新或关页且落盘失败时，浏览器会弹出拦截。若用户选择留下，防抖定时器已被清除，顶栏也不会出现黄色降级提示，直到下次编辑、隐藏页面或点击返回登录。这与说明中“顶栏亦常驻黄色降级提示”不符，用户可能不知道需要立即导出。hasPendingSaveRef 仍为 true，所以后续离开仍会拦截。",
+      "suggestion": "beforeunload 时组件仍挂载，可改为 flushPendingSave(true)，或在失败分支显式调用 setStorageError(result.reason)。"
+    },
+    {
+      "id": "R2",
+      "severity": "low",
+      "location": "src/pages/DraftSandbox/index.tsx：nodes/edges 防抖 effect 与 wrappedOnNodesChange",
+      "evidence": "select/position/dimensions 等非结构性变化走 onNodesChange 并更新 nodes。effect 只按引用判断变化，随后置 hasChangedRef=true、hasPendingSaveRef=true。",
+      "problem": "仅选中节点，或已有草稿打开后 React Flow 回传测量尺寸，也会被视为待保存改动并触发写入。存储已满时，未做实质编辑的用户也可能在返回登录或刷新时被拦截，并看到“可能丢失刚刚的改动”。存储正常时只是多一次本地写入，不丢数据。",
+      "suggestion": "后续可在标记 pending 前比较持久化相关字段（忽略 selected、measured、dragging 等运行时字段），或仅在内容性变更时标记。"
+    },
+    {
+      "id": "R3",
+      "severity": "low",
+      "location": "src/hooks/useDraftAutosave.ts：tick 与 flushOnUnload 的回包处理",
+      "evidence": "tick 在上下文失效且非暂停时直接 return，不更新 status，而此前已 setStatus('saving')。flushOnUnload 成功分支只更新 lastSnapshotRef 和 hasDraftOnServerRef，不调用 setStatus 或 setLastSavedAt。",
+      "problem": "草稿 PUT 在途时若主版本保存完成，回包被丢弃后状态会停留在 saving，直到下一次有效 tick。卸载通道写入成功后，若用户切回标签页，先前的 failed/quota 等状态和旧的保存时间也会暂时保留。只影响提示准确性，不影响数据。",
+      "suggestion": "rebaseline 或丢弃过期回包时，若没有更新的请求在途，将 saving 收敛为 no_changes；卸载 PUT 通过 canCommitDraftWrite 后同步更新 saved 与 lastSavedAt。"
+    },
+    {
+      "id": "R4",
+      "severity": "low",
+      "location": "src/hooks/useDraftAutosave.ts：canCommitDraftWrite、tick 与 flushOnUnload",
+      "evidence": "writeSeqRef 只在客户端比较，putDraft 只传入画布 id、快照、baseVersion 和 keepalive 选项。卸载 PUT 不占用 inflightRef，快照变化后 tick 可以并发发送 B。成功但被判为过期或处于暂停期的回包，不会更新 lastSnapshotRef 或 hasDraftOnServerRef。",
+      "problem": "该机制保护的是客户端基线，不能保证服务端写入顺序。若 A、B 并发且 A 后落库，客户端基线为 B，服务端草稿却可能是 A，直到下次编辑才被覆盖。同理，A 已落库但回包被丢弃、后续请求又失败时，用户撤销回旧基线会被判为 no_changes，服务端仍保留已撤销的 A。触发需要窄窗口叠加，后果是恢复弹窗提供较旧内容，主版本不受影响。",
+      "suggestion": "后续可让草稿写入串行化，或让 PUT 携带会话标识与单调序号，由服务端拒绝旧序号。对已成功但未提交的写入，将服务端状态标记为未知，并在下个 tick 重新同步。"
+    },
+    {
+      "id": "R5",
+      "severity": "low",
+      "location": "src/hooks/useDraftAutosave.ts：evaluateUnloadFlush 的 inflight 分支与 tick 的 putDraft 调用",
+      "evidence": "evaluateUnloadFlush 在 input.inflight 为 true 时直接 skip；tick 调用 putDraft(cid, snapshot, bv) 时未传 keepalive。",
+      "problem": "定时 PUT 在途时用户关页，普通请求可能被浏览器中止，而卸载兜底又被跳过，在途快照及之后的新编辑都可能未写入草稿。窗口仅为一次内网 PUT 的耗时，概率很低。",
+      "suggestion": "记录在途快照。离页时若当前内容不同，或在途请求不是 keepalive，允许补发一次 keepalive PUT，并沿用现有写序号保护；也可让不超过 60KB 的定时 PUT 直接使用 keepalive。"
+    }
+  ],
+  "unverified_checks": [
+    "缺少 updateSheetData 的实际代码：附录 A 与其标题不符。需确认判等时原样返回 prev 且不调 markDirty，以及所有真实编辑路径（含恢复草稿 handleRestoreDraft）都会置 dirty=true；否则 !dirty 分支会把编辑当作基线而不写草稿。",
+    "未提供 useMultiCanvas.save() 完整实现，无法确认 pauseDraftAutosave、DELETE 草稿、resetDraftAutosaveSnapshot 与 resumeDraftAutosave 的顺序，也无法确认保存超过默认 5 秒暂停时长时的行为。",
+    "未提供服务端草稿 PUT/DELETE 实现和 putDraft 源码，无法确认服务端是否拒绝旧 baseVersion，以及主版本保存删除草稿后，迟到的在途 PUT 是否会让草稿复活。",
+    "838 项测试、类型检查、vite build、PowerShell AST 解析和 6 项 E2E 的通过结果均来自材料陈述，本次审查未执行。",
+    "附带的 useDraftAutosave 单测增量只覆盖纯函数，未见对 hook 内 ref、effect 顺序及 tick 与卸载并发接线的直接测试；E2E 脚本未提供，无法核对断言。",
+    "deploy.ps1 仅做静态阅读，未验证在目标 PowerShell 版本和真实 PM2 重启场景下的运行结果。"
+  ]
+}
