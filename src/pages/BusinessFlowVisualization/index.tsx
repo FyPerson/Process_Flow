@@ -154,6 +154,7 @@ export function BusinessFlowVisualization() {
     handleKeep,
     markLegacyDraft,
     presentServerDraft,
+    confirmServerNoDraft,
   } = useDraftRecovery({
     canvasId: canvasIdFromUrl,
     currentVersion: serverVersion,
@@ -216,6 +217,7 @@ export function BusinessFlowVisualization() {
       canvasWritable,
     onLegacyLocalStorageDetected: markLegacyDraft,
     onServerDraftDiscovered: presentServerDraft,
+    onServerNoDraftConfirmed: confirmServerNoDraft,
   });
 
   // P3E-2/3：批注数据层（hook 内部按 canvasId/userId/readReady 派生 stable key）

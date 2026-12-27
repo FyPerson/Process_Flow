@@ -31,6 +31,18 @@ export interface ApiError {
   currentRevision?: number;
 }
 
+/** 十四审 Codex R5：仅严格匹配 404 + error==='no_draft' + 合法非负整数 revision 才确认服务端无草稿（排除 404 not_found 画布不存在） */
+export function isExplicitNoDraftError(err: unknown): err is ApiError & { revision: number } {
+  const e = err as ApiError | null | undefined;
+  return (
+    e?.status === 404 &&
+    e.error === 'no_draft' &&
+    typeof e.revision === 'number' &&
+    Number.isSafeInteger(e.revision) &&
+    e.revision >= 0
+  );
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit & { authed?: boolean }): Promise<T> {
   const headers = new Headers(init?.headers || {});
   if (init?.body && !headers.has('Content-Type')) {

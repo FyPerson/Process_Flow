@@ -100,7 +100,8 @@ function Get-RemotePm2AppState {
                 $lastErr = 'empty or non-JSON probe output'
             }
         } else {
-            $lastErr = "ssh/node exit $probeExit"
+            $errSummary = (($out | ForEach-Object { "$_" } | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 2) -join ' | ')
+            $lastErr = if ($errSummary) { "ssh/node exit $probeExit ($errSummary)" } else { "ssh/node exit $probeExit" }
         }
         if ($try -lt 3) {
             Start-Sleep -Seconds 1
@@ -155,8 +156,12 @@ if (-not $afterPm2 -or $afterPm2.ok -ne $true -or -not $afterPm2.found) {
     Write-Host "    PM2 应用可能未注册或读取失败；尝试：ssh ... pm2 list" -ForegroundColor Red
     exit 1
 }
-$uptimeMs = [Math]::Max(0, [int64]$afterPm2.now - [int64]$afterPm2.pm_uptime)
-$uptimeSec = [Math]::Floor($uptimeMs / 1000)
+$rawUptimeMs = [int64]$afterPm2.now - [int64]$afterPm2.pm_uptime
+if ($rawUptimeMs -lt 0) {
+    Write-Host "  ✗ 检测到异常的未来启动时间（pm_uptime=$($afterPm2.pm_uptime) > now=$($afterPm2.now)）" -ForegroundColor Red
+    exit 1
+}
+$uptimeSec = [Math]::Floor($rawUptimeMs / 1000)
 Write-Host "  重启后: pid=$($afterPm2.pid) status=$($afterPm2.status) restart_time=$($afterPm2.restart_time) uptime=${uptimeSec}s" -ForegroundColor Gray
 if ($afterPm2.status -cne 'online' -or [int]$afterPm2.pid -le 0) {
     Write-Host "  ✗ 进程未处于 online 状态或 PID 无效（status=$($afterPm2.status), pid=$($afterPm2.pid)）" -ForegroundColor Red

@@ -1,6 +1,6 @@
-// 十三审 Claude R1 + Codex R6：供 scripts/deploy.ps1 经 ssh 调用的零引号 PM2 状态解析脚本
-// 从 stdin 读取 `pm2 jlist` 输出，按应用名精确查找并输出纯 ASCII 单行 JSON，
-// 既规避 PowerShell 5.1 原生命令双引号剥离，也规避 ConvertFrom-Json 对重名环境变量键报错。
+// 十四审 Codex R6 + Claude R1/R5：供 scripts/deploy.ps1 经 ssh 调用的零引号 PM2 状态解析脚本
+// 从 stdin 读取 `pm2 jlist` 输出（容忍前置提示行，按 JSON 数组提取），按应用名精确查找并输出纯 ASCII 单行 JSON；
+// 对已找到应用的 pid / status / pm_uptime / restart_time 做严格类型与范围校验，缺失或异常一律退出非零（失败关闭）。
 'use strict';
 
 const fs = require('fs');
@@ -11,27 +11,70 @@ if (!appName) {
   process.exit(2);
 }
 
+function parsePm2List(raw) {
+  try {
+    const direct = JSON.parse(raw);
+    if (Array.isArray(direct)) return direct;
+  } catch {
+    // fallback: PM2 可能在 stdout 前输出守护进程提示行，逐行/切片寻找 JSON 数组
+  }
+  const lines = raw.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i].trim();
+    if (!line.startsWith('[')) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // continue
+    }
+  }
+  throw new Error('pm2 jlist output does not contain a valid JSON array');
+}
+
 try {
   const raw = fs.readFileSync(0, 'utf8').trim();
-  const list = JSON.parse(raw);
-  if (!Array.isArray(list)) {
-    throw new Error('pm2 jlist output is not an array');
-  }
+  const list = parsePm2List(raw);
   const app = list.find((p) => p && p.name === appName);
   if (!app) {
     console.log(JSON.stringify({ ok: true, found: false }));
     process.exit(0);
   }
-  const env = app.pm2_env || {};
+  const env = app.pm2_env;
+  if (!env || typeof env !== 'object') {
+    throw new Error(`missing pm2_env for app ${appName}`);
+  }
+  const pid = app.pid;
+  const status = env.status;
+  const pmUptime = env.pm_uptime;
+  const restartTime = env.restart_time;
+  const now = Date.now();
+
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid < 0) {
+    throw new Error(`invalid pid: ${String(pid)}`);
+  }
+  if (typeof status !== 'string' || status.length === 0) {
+    throw new Error(`invalid status: ${String(status)}`);
+  }
+  if (typeof pmUptime !== 'number' || !Number.isFinite(pmUptime) || pmUptime <= 0) {
+    throw new Error(`invalid pm_uptime: ${String(pmUptime)}`);
+  }
+  if (typeof restartTime !== 'number' || !Number.isInteger(restartTime) || restartTime < 0) {
+    throw new Error(`invalid restart_time: ${String(restartTime)}`);
+  }
+  if (pmUptime > now) {
+    throw new Error(`future pm_uptime (${pmUptime} > now ${now})`);
+  }
+
   console.log(
     JSON.stringify({
       ok: true,
       found: true,
-      pid: Number(app.pid || 0),
-      status: String(env.status || ''),
-      pm_uptime: Number(env.pm_uptime || 0),
-      restart_time: Number(env.restart_time || 0),
-      now: Date.now(),
+      pid,
+      status,
+      pm_uptime: pmUptime,
+      restart_time: restartTime,
+      now,
     }),
   );
 } catch (err) {

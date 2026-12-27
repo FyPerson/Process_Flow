@@ -16,14 +16,18 @@ import { useEffect, useRef, useState } from 'react';
 import {
   buildPutDraftPayloadString,
   getDraft as apiGetDraft,
+  isExplicitNoDraftError,
   putDraft,
   type ApiError,
   type DraftPayload,
 } from '../api/canvases';
 import {
   clearAdoptedDraftRevision,
-  getDraftAdoptionEpoch,
+  getDraftClientId,
+  getDraftRecoveryDecision,
   getKnownDraftRevision,
+  isDraftCanvasSessionActive,
+  isDraftDiscardInFlight,
   nextDraftWriteStamp,
   peekNextDraftWriteStamp,
   setKnownDraftRevision,
@@ -152,13 +156,17 @@ export interface UseDraftAutosaveOptions {
   enabled: boolean;
   /** 一次性迁移检测命中（旧 localStorage 'saved-flow-data' 存在）— 由 caller 弹恢复弹窗 */
   onLegacyLocalStorageDetected?: (data: string) => void;
-  /** 十三审 Codex R3 + Claude R3：自动保存补探测命中服务端已有草稿时交回恢复弹窗 */
-  onServerDraftDiscovered?: (draft: DraftPayload) => void;
+  /** 十四审 Codex R3 + Claude R2：自动保存补探测命中服务端已有草稿时交回恢复弹窗（附会话 clientId） */
+  onServerDraftDiscovered?: (draft: DraftPayload, expectedClientId: string) => void;
+  /** 十四审 Codex R3 + Claude R3：自动保存补探测明确收到 404 no_draft 时同步收敛恢复状态 */
+  onServerNoDraftConfirmed?: (canvasId: number, revision: number, expectedClientId: string) => void;
 }
 
 export interface DraftWriteCommitCheckInput {
   cancelled: boolean;
   paused: boolean;
+  /** 十四审 Codex R4：校验当前画布与认证会话是否仍与发起请求时一致（默认 true 兼容纯逻辑单测） */
+  sessionActive?: boolean;
   capturedSeq: number;
   currentSeq: number;
   capturedCanvasId: number;
@@ -170,15 +178,16 @@ export interface DraftWriteCommitCheckInput {
 }
 
 /**
- * 统一校验草稿 PUT 异步回包是否仍属于当前有效上下文（双外审 Codex R1/R2 + Claude R3）：
+ * 统一校验草稿 PUT 异步回包是否仍属于当前有效上下文（双外审 Codex R1/R2 + 十四审 Codex R4）：
+ * - 拦截跨会话/切换账号后的迟到回包（sessionActive === false）；
  * - 拦截乱序回包（旧请求 A 晚于新请求 B 返回，capturedSeq !== currentSeq）；
- * - 拦截主版本保存/重置/切画布后的过期回包（baseVersion / resetVersion / canvasId 漂移或暂停中），
- *   防止过期成功响应覆盖新基线复活已删草稿，或过期 413/429 污染新版本阻塞状态。
+ * - 拦截主版本保存/重置/切画布后的过期回包（baseVersion / resetVersion / canvasId 漂移或暂停中）。
  */
 export function canCommitDraftWrite(input: DraftWriteCommitCheckInput): boolean {
   return (
     !input.cancelled &&
     !input.paused &&
+    input.sessionActive !== false &&
     input.capturedSeq === input.currentSeq &&
     input.capturedCanvasId === input.currentCanvasId &&
     input.capturedBaseVersion === input.currentBaseVersion &&
@@ -462,11 +471,16 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     enabled,
     onLegacyLocalStorageDetected,
     onServerDraftDiscovered,
+    onServerNoDraftConfirmed,
   } = options;
   const onServerDraftDiscoveredRef = useRef(onServerDraftDiscovered);
   useEffect(() => {
     onServerDraftDiscoveredRef.current = onServerDraftDiscovered;
   }, [onServerDraftDiscovered]);
+  const onServerNoDraftConfirmedRef = useRef(onServerNoDraftConfirmed);
+  useEffect(() => {
+    onServerNoDraftConfirmedRef.current = onServerNoDraftConfirmed;
+  }, [onServerNoDraftConfirmed]);
 
   const [status, setStatus] = useState<DraftStatus>('idle');
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
@@ -503,7 +517,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
   // 仅当主版本保存/重载或用户在恢复弹窗中明确决策（adoptionEpoch 递增）时解除
   const draftConflictBlockedRef = useRef(false);
   const lastSeenAdoptionEpochRef = useRef<number>(
-    canvasId !== null ? getDraftAdoptionEpoch(canvasId) : 0,
+    canvasId !== null ? getDraftRecoveryDecision(canvasId).epoch : 0,
   );
   useEffect(() => {
     projectRef.current = project;
@@ -536,7 +550,8 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       blockedReasonRef.current = null;
       draftConflictBlockedRef.current = false;
       lastSeenResetVersionRef.current = getDraftSnapshotResetVersion(canvasId);
-      lastSeenAdoptionEpochRef.current = canvasId !== null ? getDraftAdoptionEpoch(canvasId) : 0;
+      lastSeenAdoptionEpochRef.current =
+        canvasId !== null ? getDraftRecoveryDecision(canvasId).epoch : 0;
       // 六审 Codex R4：切换画布时清零上一张画布的保存时间与状态，防干净画布 B 沿用 A 的 saved 状态
       setLastSavedAt(null);
       setStatus('idle');
@@ -633,15 +648,25 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     }
     cidAborters.add(abortActiveTick);
 
-    // 十二审 Codex R4：统一处理用户显式决策代数变化，同步解除冲突暂停态与 stale 原因快照阻塞（保留 413/429 独立阻塞）
+    // 十四审 Codex R2/R4：按决策类型（discarded / kept / restored）精确同步自动保存状态：
+    // - discarded / kept：清除旧 hasDraftOnServerRef 标记，若当前画布已干净（!dirty）立即重抓基线，
+    //   防止补探测命中后撤销回干净状态再放弃/保留时，把干净主版本重新写成草稿或覆盖刚保留的草稿；
+    // - 同时解除冲突暂停态与 stale 原因快照阻塞（保留 413/429 独立阻塞）
     const syncAdoptionEpoch = (cid: number) => {
-      const currentAdoptionEpoch = getDraftAdoptionEpoch(cid);
-      if (currentAdoptionEpoch !== lastSeenAdoptionEpochRef.current) {
-        lastSeenAdoptionEpochRef.current = currentAdoptionEpoch;
+      const decision = getDraftRecoveryDecision(cid);
+      if (decision.epoch !== lastSeenAdoptionEpochRef.current) {
+        lastSeenAdoptionEpochRef.current = decision.epoch;
         draftConflictBlockedRef.current = false;
         if (blockedReasonRef.current === 'stale') {
           blockedSnapshotRef.current = null;
           blockedReasonRef.current = null;
+        }
+        if (decision.kind === 'discarded' || decision.kind === 'kept') {
+          hasDraftOnServerRef.current = false;
+          if (!dirtyRef.current && projectRef.current !== null) {
+            lastSnapshotRef.current = canonicalizeProject(projectRef.current);
+            setStatus('no_changes');
+          }
         }
       }
     };
@@ -722,20 +747,29 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         draftConflictBlockedRef.current = false;
       }
 
-      // 十一审 Codex R4 + 十三审 Codex R3/Claude R3：新协议 PUT 严格要求已知 expectedRevision；
-      // 若首次 GET /draft 尚未完成或失败，先向服务端探测权威状态（仅 404 时才建立 revision 基线，
-      // 命中 200 则交回恢复弹窗让用户决定恢复/放弃/保留，并暂停静默覆盖保护已有草稿）
+      // 十一审 Codex R4 + 十四审 Codex R3/R4/R5 + Claude R2/R3：
+      // 新协议 PUT 严格要求已知 expectedRevision；
+      // 放弃流程进行中时跳过补探测，防止读到待删旧草稿；探测结果必须通过会话/代数/no_draft 严格校验
       let expectedRevision = getKnownDraftRevision(cid);
       if (expectedRevision === undefined) {
+        if (isDraftDiscardInFlight(cid)) {
+          return;
+        }
         const probeSeq = ++writeSeqRef.current;
+        const probeClientId = getDraftClientId(cid);
+        const probeEpoch = getDraftRecoveryDecision(cid).epoch;
         const probeWrite: ActiveDraftWrite = { seq: probeSeq, key: currentFlushKey };
         inflightTickRef.current = probeWrite;
         try {
           const discoveredDraft = await apiGetDraft(cid);
-          // 服务端已存在未确认草稿 → 绝不静默覆盖，交回恢复弹窗并进入冲突暂停态
+          // 服务端已存在未确认草稿 → 绝不静默覆盖，仅在会话、代数与未进入放弃态均有效时交回恢复弹窗
           if (
             !cancelled &&
             !isDraftAutosavePaused(cid) &&
+            !isDraftDiscardInFlight(cid) &&
+            isDraftCanvasSessionActive(cid, probeClientId) &&
+            getDraftRecoveryDecision(cid).epoch === probeEpoch &&
+            getKnownDraftRevision(cid) === undefined &&
             writeSeqRef.current === probeSeq &&
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv
@@ -744,27 +778,29 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             lastSnapshotRef.current = null;
             hasDraftOnServerRef.current = true;
             setStatus('failed');
-            onServerDraftDiscoveredRef.current?.(discoveredDraft);
+            onServerDraftDiscoveredRef.current?.(discoveredDraft, probeClientId);
           }
           return;
         } catch (probeErr) {
           if (
             cancelled ||
             isDraftAutosavePaused(cid) ||
+            isDraftDiscardInFlight(cid) ||
+            !isDraftCanvasSessionActive(cid, probeClientId) ||
+            getDraftRecoveryDecision(cid).epoch !== probeEpoch ||
             writeSeqRef.current !== probeSeq ||
             canvasIdRef.current !== cid ||
             baseVersionRef.current !== bv
           ) {
             return;
           }
-          const apiErr = probeErr as ApiError;
-          if (apiErr?.status === 404) {
-            const serverRev = typeof apiErr.revision === 'number' ? apiErr.revision : 0;
-            setKnownDraftRevision(cid, serverRev);
-            expectedRevision = serverRev;
+          if (isExplicitNoDraftError(probeErr)) {
+            setKnownDraftRevision(cid, probeErr.revision);
+            onServerNoDraftConfirmedRef.current?.(cid, probeErr.revision, probeClientId);
+            expectedRevision = probeErr.revision;
           } else {
             setStatus('failed');
-            console.warn('[draft autosave] probe GET failed', apiErr);
+            console.warn('[draft autosave] probe GET failed', probeErr);
             return;
           }
         } finally {
@@ -799,9 +835,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           clientSeq: writeStamp.clientSeq,
           expectedRevision,
         });
+        const sessionActive = isDraftCanvasSessionActive(cid, writeStamp.clientId);
         const contextStillCurrent = canCommitDraftWrite({
           cancelled,
           paused: isDraftAutosavePaused(cid),
+          sessionActive,
           capturedSeq,
           currentSeq: writeSeqRef.current,
           capturedCanvasId: cid,
@@ -814,6 +852,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         if (!contextStillCurrent) {
           if (
             !cancelled &&
+            sessionActive &&
             writeSeqRef.current === capturedSeq &&
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv &&
@@ -857,9 +896,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           setStatus((prev) => (prev === 'saving' ? 'no_changes' : prev));
         }
       } catch (err) {
+        const sessionActive = isDraftCanvasSessionActive(cid, writeStamp.clientId);
         const contextStillCurrent = canCommitDraftWrite({
           cancelled,
           paused: isDraftAutosavePaused(cid),
+          sessionActive,
           capturedSeq,
           currentSeq: writeSeqRef.current,
           capturedCanvasId: cid,
@@ -872,6 +913,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         if (!contextStillCurrent) {
           if (
             !cancelled &&
+            sessionActive &&
             writeSeqRef.current === capturedSeq &&
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv &&
@@ -1049,9 +1091,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         expectedRevision,
       })
         .then((res) => {
+          const sessionActive = isDraftCanvasSessionActive(cid!, writeStamp.clientId);
           const contextStillCurrent = canCommitDraftWrite({
             cancelled,
             paused: isMainSaveActive(cid!),
+            sessionActive,
             capturedSeq,
             currentSeq: writeSeqRef.current,
             capturedCanvasId: cid!,
@@ -1093,6 +1137,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             }
           } else if (
             !cancelled &&
+            sessionActive &&
             writeSeqRef.current === capturedSeq &&
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv &&
@@ -1105,9 +1150,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           }
         })
         .catch((err) => {
+          const sessionActive = isDraftCanvasSessionActive(cid!, writeStamp.clientId);
           const contextStillCurrent = canCommitDraftWrite({
             cancelled,
             paused: isMainSaveActive(cid!),
+            sessionActive,
             capturedSeq,
             currentSeq: writeSeqRef.current,
             capturedCanvasId: cid!,
@@ -1146,6 +1193,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             // 五审 Codex R3：与 tick 统一，仅因主保存暂停期未能提交的卸载失败同样失效基线，
             // 若主保存随后失败无 reset，暂停结束后仍会补发同步
             !cancelled &&
+            sessionActive &&
             writeSeqRef.current === capturedSeq &&
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv &&

@@ -30,19 +30,27 @@ import {
   type TickSyncInput,
   type UnloadFlushInput,
 } from './useDraftAutosave';
-import { buildPutDraftPayloadString, deleteDraft as apiDeleteDraft } from '../api/canvases';
+import {
+  buildPutDraftPayloadString,
+  deleteDraft as apiDeleteDraft,
+  isExplicitNoDraftError,
+} from '../api/canvases';
 import {
   beginDraftCanvasSession,
   clearAdoptedDraftRevision,
   clearDraftCanvasSession,
   getAdoptedDraftRevision,
   getDraftClientId,
+  getDraftRecoveryDecision,
   getKnownDraftRevision,
   isDraftCanvasSessionActive,
+  isDraftDiscardInFlight,
   nextDraftWriteStamp,
+  recordDraftRecoveryDecision,
   resetAllDraftClientState,
   resetDraftCanvasRevisionsForTesting,
   setAdoptedDraftRevision,
+  setDraftDiscardInFlight,
   setKnownDraftRevision,
 } from '../api/draftWriteFence';
 import { deepEqualStorageNodes } from './useMultiCanvas';
@@ -925,6 +933,35 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     assert.equal(getDraftSnapshotResetVersion(10), before10 + 1);
     assert.equal(getDraftSnapshotResetVersion(20), before20);
     resumeDraftAutosave();
+  });
+
+  it('7. 十四审 Codex R2–R5：精确区分 404 no_draft 与 404 not_found、恢复决策类型与放弃中状态及会话失效拦截', () => {
+    resetDraftCanvasRevisionsForTesting();
+    // Codex R5：仅严格 404 + no_draft + 合法非负整数 revision 为真无草稿
+    assert.equal(isExplicitNoDraftError({ status: 404, error: 'no_draft', revision: 0 }), true);
+    assert.equal(isExplicitNoDraftError({ status: 404, error: 'no_draft', revision: 4 }), true);
+    assert.equal(isExplicitNoDraftError({ status: 404, error: 'not_found' }), false);
+    assert.equal(isExplicitNoDraftError({ status: 404, error: 'no_draft' }), false);
+    assert.equal(isExplicitNoDraftError({ status: 404, error: 'no_draft', revision: -1 }), false);
+    assert.equal(isExplicitNoDraftError({ status: 500, error: 'no_draft', revision: 0 }), false);
+
+    // Codex R2/R3：恢复决策类型（restored / discarded / kept）与放弃中状态隔离
+    assert.deepEqual(getDraftRecoveryDecision(88), { epoch: 0, kind: 'none' });
+    setDraftDiscardInFlight(88, true);
+    assert.equal(isDraftDiscardInFlight(88), true);
+    setDraftDiscardInFlight(88, false);
+    assert.equal(isDraftDiscardInFlight(88), false);
+
+    const d1 = recordDraftRecoveryDecision(88, 'discarded');
+    assert.deepEqual(d1, { epoch: 1, kind: 'discarded' });
+    const d2 = recordDraftRecoveryDecision(88, 'kept');
+    assert.deepEqual(d2, { epoch: 2, kind: 'kept' });
+    setAdoptedDraftRevision(88, 3);
+    assert.deepEqual(getDraftRecoveryDecision(88), { epoch: 3, kind: 'restored' });
+
+    // Codex R4：sessionActive=false 时 canCommitDraftWrite 拒绝提交迟到 PUT 回包
+    assert.equal(canCommitDraftWrite(mkCommitInput({ sessionActive: false })), false);
+    assert.equal(canCommitDraftWrite(mkCommitInput({ sessionActive: true })), true);
   });
 });
 
