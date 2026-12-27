@@ -36,12 +36,17 @@ import {
   isExplicitNoDraftError,
 } from '../api/canvases';
 import {
+  advanceDraftRecoveryOpGen,
   beginDraftCanvasSession,
+  beginDraftDiscardInFlight,
   clearAdoptedDraftRevision,
   clearDraftCanvasSession,
+  clearKnownDraftRevision,
+  endDraftDiscardInFlight,
   getAdoptedDraftRevision,
   getDraftClientId,
   getDraftRecoveryDecision,
+  getDraftRecoveryOpGen,
   getKnownDraftRevision,
   isDraftCanvasSessionActive,
   isDraftDiscardInFlight,
@@ -50,7 +55,6 @@ import {
   resetAllDraftClientState,
   resetDraftCanvasRevisionsForTesting,
   setAdoptedDraftRevision,
-  setDraftDiscardInFlight,
   setKnownDraftRevision,
 } from '../api/draftWriteFence';
 import { deepEqualStorageNodes } from './useMultiCanvas';
@@ -945,17 +949,38 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     assert.equal(isExplicitNoDraftError({ status: 404, error: 'no_draft', revision: -1 }), false);
     assert.equal(isExplicitNoDraftError({ status: 500, error: 'no_draft', revision: 0 }), false);
 
-    // Codex R2/R3：恢复决策类型（restored / discarded / kept）与放弃中状态隔离
+    // Codex R2/R3 + Claude R1/R3：恢复决策类型、写戳绑定放弃态、共享操作代数与 clearKnownDraftRevision
     assert.deepEqual(getDraftRecoveryDecision(88), { epoch: 0, kind: 'none' });
-    setDraftDiscardInFlight(88, true);
+    const g0 = getDraftRecoveryOpGen(88);
+    assert.equal(advanceDraftRecoveryOpGen(88), g0 + 1);
+
+    beginDraftDiscardInFlight(88, 'tab_a:1');
     assert.equal(isDraftDiscardInFlight(88), true);
-    setDraftDiscardInFlight(88, false);
+    endDraftDiscardInFlight(88, 'tab_other:99');
+    assert.equal(isDraftDiscardInFlight(88), true, 'foreign stamp must not clear active discard');
+    endDraftDiscardInFlight(88, 'tab_a:1');
     assert.equal(isDraftDiscardInFlight(88), false);
+
+    setKnownDraftRevision(88, 6);
+    assert.equal(getKnownDraftRevision(88), 6);
+    clearKnownDraftRevision(88);
+    assert.equal(getKnownDraftRevision(88), undefined);
 
     const d1 = recordDraftRecoveryDecision(88, 'discarded');
     assert.deepEqual(d1, { epoch: 1, kind: 'discarded' });
     const d2 = recordDraftRecoveryDecision(88, 'kept');
     assert.deepEqual(d2, { epoch: 2, kind: 'kept' });
+    // Codex R1：kept 决策不写入 knownRevision 且保持 draftConflictBlocked，dirty=true 状态下 tick/离页均不得覆盖原草稿
+    assert.equal(getKnownDraftRevision(88), undefined);
+    assert.deepEqual(
+      evaluateTickSync(mkTickInput({ dirty: true, lastSnapshot: null, snapshot: '{"dirty":1}', draftConflictBlocked: true })),
+      { action: 'blocked' },
+    );
+    assert.deepEqual(
+      evaluateUnloadFlush(mkUnloadInput({ dirty: true, lastSnapshot: null, snapshot: '{"dirty":1}', draftConflictBlocked: true })),
+      { action: 'skip' },
+    );
+
     setAdoptedDraftRevision(88, 3);
     assert.deepEqual(getDraftRecoveryDecision(88), { epoch: 3, kind: 'restored' });
 

@@ -20,6 +20,7 @@ import {
 } from '../api/canvases';
 import {
   clearAdoptedDraftRevision,
+  clearKnownDraftRevision,
   getAdoptedDraftRevision,
   isDraftCanvasSessionActive,
   nextDraftWriteStamp,
@@ -971,6 +972,7 @@ export function useMultiCanvas(
                 clearAdoptedDraftRevision(capturedCanvasId);
               } else if (delRes.staleIgnored) {
                 clearAdoptedDraftRevision(capturedCanvasId);
+                clearKnownDraftRevision(capturedCanvasId);
               }
             }
           } catch (delErr) {
@@ -1020,6 +1022,7 @@ export function useMultiCanvas(
             clearAdoptedDraftRevision(capturedCanvasId);
           } else if (delRes.staleIgnored) {
             clearAdoptedDraftRevision(capturedCanvasId);
+            clearKnownDraftRevision(capturedCanvasId);
           }
         }
       } catch (delErr) {

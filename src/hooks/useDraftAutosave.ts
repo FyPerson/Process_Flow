@@ -23,8 +23,10 @@ import {
 } from '../api/canvases';
 import {
   clearAdoptedDraftRevision,
+  clearKnownDraftRevision,
   getDraftClientId,
   getDraftRecoveryDecision,
+  getDraftRecoveryOpGen,
   getKnownDraftRevision,
   isDraftCanvasSessionActive,
   isDraftDiscardInFlight,
@@ -156,10 +158,15 @@ export interface UseDraftAutosaveOptions {
   enabled: boolean;
   /** 一次性迁移检测命中（旧 localStorage 'saved-flow-data' 存在）— 由 caller 弹恢复弹窗 */
   onLegacyLocalStorageDetected?: (data: string) => void;
-  /** 十四审 Codex R3 + Claude R2：自动保存补探测命中服务端已有草稿时交回恢复弹窗（附会话 clientId） */
-  onServerDraftDiscovered?: (draft: DraftPayload, expectedClientId: string) => void;
-  /** 十四审 Codex R3 + Claude R3：自动保存补探测明确收到 404 no_draft 时同步收敛恢复状态 */
-  onServerNoDraftConfirmed?: (canvasId: number, revision: number, expectedClientId: string) => void;
+  /** 十五审 Codex R2 + Claude R1：自动保存补探测命中服务端已有草稿时交回恢复弹窗（附会话与共享操作代数） */
+  onServerDraftDiscovered?: (draft: DraftPayload, expectedClientId: string, expectedOpGen: number) => boolean;
+  /** 十五审 Codex R2：自动保存补探测明确收到 404 no_draft 时由恢复状态机统一裁定是否接受 */
+  onServerNoDraftConfirmed?: (
+    canvasId: number,
+    revision: number,
+    expectedClientId: string,
+    expectedOpGen: number,
+  ) => boolean;
 }
 
 export interface DraftWriteCommitCheckInput {
@@ -648,20 +655,29 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     }
     cidAborters.add(abortActiveTick);
 
-    // 十四审 Codex R2/R4：按决策类型（discarded / kept / restored）精确同步自动保存状态：
-    // - discarded / kept：清除旧 hasDraftOnServerRef 标记，若当前画布已干净（!dirty）立即重抓基线，
-    //   防止补探测命中后撤销回干净状态再放弃/保留时，把干净主版本重新写成草稿或覆盖刚保留的草稿；
-    // - 同时解除冲突暂停态与 stale 原因快照阻塞（保留 413/429 独立阻塞）
+    // 十五审 Codex R1/R2：按决策类型（restored / discarded / kept）精确同步自动保存状态：
+    // - kept：用户选择保留原服务端草稿，强制保持 draftConflictBlockedRef=true（无论是否 dirty 均禁止自动/离页覆盖原草稿）；
+    // - discarded：确认服务端已无草稿，解除冲突暂停与 stale 阻塞、清 hasDraftOnServerRef，干净画布立即重抓基线防复活；
+    // - restored：用户确认接管服务端草稿，解除冲突暂停与 stale 阻塞，允许后续编辑按已接管修订号继续保存
     const syncAdoptionEpoch = (cid: number) => {
       const decision = getDraftRecoveryDecision(cid);
       if (decision.epoch !== lastSeenAdoptionEpochRef.current) {
         lastSeenAdoptionEpochRef.current = decision.epoch;
+        if (decision.kind === 'kept') {
+          draftConflictBlockedRef.current = true;
+          hasDraftOnServerRef.current = false;
+          if (!dirtyRef.current && projectRef.current !== null) {
+            lastSnapshotRef.current = canonicalizeProject(projectRef.current);
+            setStatus('no_changes');
+          }
+          return;
+        }
         draftConflictBlockedRef.current = false;
         if (blockedReasonRef.current === 'stale') {
           blockedSnapshotRef.current = null;
           blockedReasonRef.current = null;
         }
-        if (decision.kind === 'discarded' || decision.kind === 'kept') {
+        if (decision.kind === 'discarded') {
           hasDraftOnServerRef.current = false;
           if (!dirtyRef.current && projectRef.current !== null) {
             lastSnapshotRef.current = canonicalizeProject(projectRef.current);
@@ -747,9 +763,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         draftConflictBlockedRef.current = false;
       }
 
-      // 十一审 Codex R4 + 十四审 Codex R3/R4/R5 + Claude R2/R3：
-      // 新协议 PUT 严格要求已知 expectedRevision；
-      // 放弃流程进行中时跳过补探测，防止读到待删旧草稿；探测结果必须通过会话/代数/no_draft 严格校验
+      // 十五审 Codex R2/R3：新协议 PUT 严格要求已知 expectedRevision；
+      // 补探测绑定共享操作代数 probeOpGen，由恢复状态机统一裁定是否接受 200/404 结果；
+      // 探测完成后重读最新 project/dirty/resetVersion 重新计算快照与写入判定，杜绝把等待期间已撤销的旧编辑写成草稿
+      let effectiveSnapshot = snapshot;
+      let effectiveFlushKey = currentFlushKey;
       let expectedRevision = getKnownDraftRevision(cid);
       if (expectedRevision === undefined) {
         if (isDraftDiscardInFlight(cid)) {
@@ -758,17 +776,18 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         const probeSeq = ++writeSeqRef.current;
         const probeClientId = getDraftClientId(cid);
         const probeEpoch = getDraftRecoveryDecision(cid).epoch;
+        const probeOpGen = getDraftRecoveryOpGen(cid);
         const probeWrite: ActiveDraftWrite = { seq: probeSeq, key: currentFlushKey };
         inflightTickRef.current = probeWrite;
         try {
           const discoveredDraft = await apiGetDraft(cid);
-          // 服务端已存在未确认草稿 → 绝不静默覆盖，仅在会话、代数与未进入放弃态均有效时交回恢复弹窗
           if (
             !cancelled &&
             !isDraftAutosavePaused(cid) &&
             !isDraftDiscardInFlight(cid) &&
             isDraftCanvasSessionActive(cid, probeClientId) &&
             getDraftRecoveryDecision(cid).epoch === probeEpoch &&
+            getDraftRecoveryOpGen(cid) === probeOpGen &&
             getKnownDraftRevision(cid) === undefined &&
             writeSeqRef.current === probeSeq &&
             canvasIdRef.current === cid &&
@@ -778,7 +797,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             lastSnapshotRef.current = null;
             hasDraftOnServerRef.current = true;
             setStatus('failed');
-            onServerDraftDiscoveredRef.current?.(discoveredDraft, probeClientId);
+            onServerDraftDiscoveredRef.current?.(discoveredDraft, probeClientId, probeOpGen);
           }
           return;
         } catch (probeErr) {
@@ -788,6 +807,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             isDraftDiscardInFlight(cid) ||
             !isDraftCanvasSessionActive(cid, probeClientId) ||
             getDraftRecoveryDecision(cid).epoch !== probeEpoch ||
+            getDraftRecoveryOpGen(cid) !== probeOpGen ||
             writeSeqRef.current !== probeSeq ||
             canvasIdRef.current !== cid ||
             baseVersionRef.current !== bv
@@ -795,9 +815,23 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             return;
           }
           if (isExplicitNoDraftError(probeErr)) {
-            setKnownDraftRevision(cid, probeErr.revision);
-            onServerNoDraftConfirmedRef.current?.(cid, probeErr.revision, probeClientId);
-            expectedRevision = probeErr.revision;
+            if (onServerNoDraftConfirmedRef.current) {
+              const accepted = onServerNoDraftConfirmedRef.current(
+                cid,
+                probeErr.revision,
+                probeClientId,
+                probeOpGen,
+              );
+              if (!accepted) {
+                return;
+              }
+            } else {
+              setKnownDraftRevision(cid, probeErr.revision);
+            }
+            expectedRevision = getKnownDraftRevision(cid);
+            if (expectedRevision === undefined) {
+              return;
+            }
           } else {
             setStatus('failed');
             console.warn('[draft autosave] probe GET failed', probeErr);
@@ -808,13 +842,68 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             inflightTickRef.current = null;
           }
         }
+
+        // 十五审 Codex R3：补探测等待期间画布可能已撤销回干净基线或继续编辑，重读最新状态重新判定
+        syncAdoptionEpoch(cid);
+        const latestCur = projectRef.current;
+        const latestCid = canvasIdRef.current;
+        const latestBv = baseVersionRef.current;
+        if (latestCur === null || latestCid !== cid || latestBv !== bv || isDraftAutosavePaused(cid)) {
+          return;
+        }
+        effectiveSnapshot = canonicalizeProject(latestCur);
+        effectiveFlushKey = `${cid}:${bv}:${effectiveSnapshot}`;
+        const latestResetPending =
+          lastSeenResetVersionRef.current !== getDraftSnapshotResetVersion(cid);
+        const latestActiveUnloadKey =
+          inflightUnloadRef.current !== null &&
+          inflightUnloadRef.current.seq === writeSeqRef.current
+            ? inflightUnloadRef.current.key
+            : null;
+        const reDecision = evaluateTickSync({
+          dirty: dirtyRef.current,
+          hasDraftOnServer: hasDraftOnServerRef.current,
+          snapshot: effectiveSnapshot,
+          lastSnapshot: lastSnapshotRef.current,
+          resetPending: latestResetPending,
+          draftConflictBlocked: draftConflictBlockedRef.current,
+          blockedSnapshot: blockedSnapshotRef.current,
+          blockedReason: blockedReasonRef.current,
+          activeUnloadKey: latestActiveUnloadKey,
+          inflightWriteKey: latestInflightWriteRef.current?.key ?? null,
+          currentFlushKey: effectiveFlushKey,
+        });
+        if (reDecision.action === 'rebaseline') {
+          if (reDecision.consumeReset) {
+            lastSeenResetVersionRef.current = getDraftSnapshotResetVersion(cid);
+            draftConflictBlockedRef.current = false;
+          }
+          writeSeqRef.current += 1;
+          lastSnapshotRef.current = reDecision.snapshot;
+          hasDraftOnServerRef.current = false;
+          blockedSnapshotRef.current = null;
+          blockedReasonRef.current = null;
+          setStatus('no_changes');
+          return;
+        }
+        if (reDecision.action === 'blocked') return;
+        if (reDecision.action === 'no_changes') {
+          setStatus((prev) => (prev === 'saved' || prev === 'no_changes' ? prev : 'no_changes'));
+          return;
+        }
+        if (reDecision.consumeReset) {
+          lastSeenResetVersionRef.current = getDraftSnapshotResetVersion(cid);
+          lastSnapshotRef.current = null;
+          hasDraftOnServerRef.current = false;
+          draftConflictBlockedRef.current = false;
+        }
       }
 
       // snapshot 变化或 reset 消费 → 清旧阻塞与被取代的旧卸载去重记录；
       // 九审 Codex R3：记录本次新写是否取代了内容不同且结果未知的在途写入（用于 413/429 时失效不再可信的旧基线）
       const supersededDifferentInflight =
         latestInflightWriteRef.current !== null &&
-        latestInflightWriteRef.current.key !== currentFlushKey;
+        latestInflightWriteRef.current.key !== effectiveFlushKey;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
       inflightUnloadRef.current = null;
@@ -824,12 +913,12 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       const capturedResetVersion = getDraftSnapshotResetVersion(cid);
       const capturedSeq = ++writeSeqRef.current;
       const writeStamp = nextDraftWriteStamp(cid);
-      const activeWrite: ActiveDraftWrite = { seq: capturedSeq, key: currentFlushKey };
+      const activeWrite: ActiveDraftWrite = { seq: capturedSeq, key: effectiveFlushKey };
       inflightTickRef.current = activeWrite;
       latestInflightWriteRef.current = activeWrite;
       setStatus('saving');
       try {
-        const res = await putDraft(cid, snapshot, bv, {
+        const res = await putDraft(cid, effectiveSnapshot, bv, {
           signal: abortController.signal,
           clientId: writeStamp.clientId,
           clientSeq: writeStamp.clientSeq,
@@ -870,11 +959,13 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         const outcome = resolveDraftWriteOutcome({
           staleIgnored: Boolean(res.staleIgnored),
           currentRevision: res.currentRevision,
-          sentSnapshot: snapshot,
+          sentSnapshot: effectiveSnapshot,
           currentSnapshot,
         });
         if (outcome.kind === 'stale_conflict') {
-          // 十一审 Codex R2：发生跨页/版本草稿冲突，绝不采纳他页 currentRevision；整份暂停自动覆盖保留本地改动
+          // 十一审 Codex R2 + 十五审 Claude R1：发生跨页/版本草稿冲突，绝不采纳他页 currentRevision；
+          // 清除已过期 knownRevision 以便主保存解除阻塞后下次编辑重新 GET 并由恢复弹窗交给用户决策
+          clearKnownDraftRevision(cid);
           draftConflictBlockedRef.current = true;
           lastSnapshotRef.current = null;
           hasDraftOnServerRef.current = true;
@@ -935,7 +1026,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         }
         const apiErr = err as ApiError;
         if (apiErr?.status === 413) {
-          blockedSnapshotRef.current = snapshot;
+          blockedSnapshotRef.current = effectiveSnapshot;
           blockedReasonRef.current = 'too_large';
           if (supersededDifferentInflight) {
             lastSnapshotRef.current = null;
@@ -943,7 +1034,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           }
           setStatus('too_large');
         } else if (apiErr?.status === 429) {
-          blockedSnapshotRef.current = snapshot;
+          blockedSnapshotRef.current = effectiveSnapshot;
           blockedReasonRef.current = 'quota';
           if (supersededDifferentInflight) {
             lastSnapshotRef.current = null;
@@ -1115,6 +1206,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
               currentSnapshot,
             });
             if (outcome.kind === 'stale_conflict') {
+              clearKnownDraftRevision(cid!);
               draftConflictBlockedRef.current = true;
               lastSnapshotRef.current = null;
               hasDraftOnServerRef.current = true;

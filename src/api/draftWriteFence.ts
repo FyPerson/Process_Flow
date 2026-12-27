@@ -1,14 +1,12 @@
-// 客户端草稿按画布会话隔离的唯一实例标识、单调写序号、修订号与恢复决策跟踪（十四审 Codex R2–R4）
+// 客户端草稿按画布会话隔离的唯一实例标识、单调写序号、修订号与恢复决策跟踪（十五审 Codex R1–R3 + Claude R1/R3）
 //
 // 设计：
-// - sessionClientIdByCanvas：每次进入画布（beginDraftCanvasSession）重新生成纯内存唯一 clientId（零 localStorage），
-//   既杜绝同页多标签页撞号与禁存储 SecurityError，也确保同一 SPA 会话离开并重入某画布时不会沿用上次访问的 ownedBySelf 权限；
+// - sessionClientIdByCanvas：每次进入画布（beginDraftCanvasSession）重新生成纯内存唯一 clientId（零 localStorage）；
 // - isDraftCanvasSessionActive(canvasId, clientId)：纯只读校验，统一拦截重入/切换画布/切换账号后迟到的 GET/PUT/DELETE 回调；
-// - clientSeq：单调递增写序号，PUT 与 DELETE 共享同一序号空间，供服务端 draft_client_fences 防乱序/防复活；
-// - knownRevision / adoptedRevision：按 canvasId 记录当前会话已确认的权威修订号；切走/重入画布或切换账号时清除；
-// - recoveryDecisionByCanvas：记录用户在恢复弹窗中的显式决策（restored / discarded / kept）及代数 epoch，
-//   供 useDraftAutosave 精确区分放弃/保留/恢复语义（干净画布在放弃或保留后绝不复活或覆盖服务端草稿）；
-// - discardInFlightByCanvas：标记条件放弃进行中，阻止自动保存补探测在放弃期间并发读取旧草稿。
+// - recoveryOpGenByCanvas：首次探测、自动保存补探测与条件放弃共享的操作代数，任何放弃启动/冲突复查/用户决策均推进代数使更早探测失效；
+// - discardInFlightStampByCanvas：按请求写戳键绑定条件放弃进行态，finally 仅清理自身写戳，不因代数推进残留；
+// - recoveryDecisionByCanvas：记录用户显式决策（restored / discarded / kept）及代数 epoch；
+//   其中 kept 绝不写入 knownRevision 且保持自动覆盖暂停，确保用户选择保留的原服务端草稿无论画布是否 dirty 均不被覆盖。
 
 function createUniqueClientId(): string {
   try {
@@ -39,8 +37,10 @@ const knownRevisionByCanvas = new Map<number, number>();
 const adoptedRevisionByCanvas = new Map<number, number>();
 // 按画布记录用户显式决策代数与类型（restored / discarded / kept）
 const recoveryDecisionByCanvas = new Map<number, DraftRecoveryDecisionRecord>();
-// 按画布标记恢复弹窗条件放弃进行中（阻止自动保存补探测并发重拉旧草稿）
-const discardInFlightByCanvas = new Set<number>();
+// 按画布记录首次探测、补探测与条件放弃共享的操作代数（十五审 Codex R2）
+const recoveryOpGenByCanvas = new Map<number, number>();
+// 按画布绑定当前在途条件放弃请求的唯一写戳键（十五审 Claude R3）
+const discardInFlightStampByCanvas = new Map<number, string>();
 
 export interface DraftClientStamp {
   clientId: string;
@@ -59,23 +59,32 @@ export function getDraftClientId(canvasId: number): string {
 
 /**
  * 纯只读校验指定 (canvasId, clientId) 是否仍属于当前活跃画布会话（不触发惰性初始化）。
- * 只要经历过离开/重入画布或登录/登出/切换账号，sessionClientIdByCanvas 中的映射已被删除或更换，返回 false，
- * 统一防止旧异步 GET/PUT/DELETE 回包污染新会话或新账号的修订号缓存。
  */
 export function isDraftCanvasSessionActive(canvasId: number, clientId: string): boolean {
   return sessionClientIdByCanvas.get(canvasId) === clientId;
 }
 
+export function getDraftRecoveryOpGen(canvasId: number): number {
+  return recoveryOpGenByCanvas.get(canvasId) ?? 0;
+}
+
+export function advanceDraftRecoveryOpGen(canvasId: number): number {
+  const next = getDraftRecoveryOpGen(canvasId) + 1;
+  recoveryOpGenByCanvas.set(canvasId, next);
+  return next;
+}
+
 /**
  * 为指定画布开启全新编辑/恢复会话：
- * 生成全新的 clientId 并清空该画布上次访问遗留的 known/adopted 修订号与放弃中标记。
+ * 生成全新的 clientId、推进共享操作代数并清空该画布上次访问遗留的 known/adopted 修订号与放弃中标记。
  */
 export function beginDraftCanvasSession(canvasId: number): string {
   const freshId = createUniqueClientId();
   sessionClientIdByCanvas.set(canvasId, freshId);
   knownRevisionByCanvas.delete(canvasId);
   adoptedRevisionByCanvas.delete(canvasId);
-  discardInFlightByCanvas.delete(canvasId);
+  discardInFlightStampByCanvas.delete(canvasId);
+  advanceDraftRecoveryOpGen(canvasId);
   return freshId;
 }
 
@@ -84,7 +93,8 @@ export function clearDraftCanvasSession(canvasId: number): void {
   sessionClientIdByCanvas.delete(canvasId);
   knownRevisionByCanvas.delete(canvasId);
   adoptedRevisionByCanvas.delete(canvasId);
-  discardInFlightByCanvas.delete(canvasId);
+  discardInFlightStampByCanvas.delete(canvasId);
+  advanceDraftRecoveryOpGen(canvasId);
 }
 
 /** 登录/登出/切换账号时清空所有画布的修订号、接管态、决策态与会话 clientId */
@@ -93,19 +103,26 @@ export function resetAllDraftClientState(): void {
   knownRevisionByCanvas.clear();
   adoptedRevisionByCanvas.clear();
   recoveryDecisionByCanvas.clear();
-  discardInFlightByCanvas.clear();
+  recoveryOpGenByCanvas.clear();
+  discardInFlightStampByCanvas.clear();
 }
 
-export function setDraftDiscardInFlight(canvasId: number, active: boolean): void {
-  if (active) {
-    discardInFlightByCanvas.add(canvasId);
-  } else {
-    discardInFlightByCanvas.delete(canvasId);
+export function beginDraftDiscardInFlight(canvasId: number, stampKey: string): void {
+  discardInFlightStampByCanvas.set(canvasId, stampKey);
+}
+
+export function endDraftDiscardInFlight(canvasId: number, stampKey: string): void {
+  if (discardInFlightStampByCanvas.get(canvasId) === stampKey) {
+    discardInFlightStampByCanvas.delete(canvasId);
   }
 }
 
+export function clearDraftDiscardInFlightForCanvas(canvasId: number): void {
+  discardInFlightStampByCanvas.delete(canvasId);
+}
+
 export function isDraftDiscardInFlight(canvasId: number): boolean {
-  return discardInFlightByCanvas.has(canvasId);
+  return discardInFlightStampByCanvas.has(canvasId);
 }
 
 export function nextDraftWriteStamp(canvasId: number): DraftClientStamp {
@@ -133,6 +150,11 @@ export function setKnownDraftRevision(canvasId: number, revision: number): void 
   if (prev === undefined || revision > prev) {
     knownRevisionByCanvas.set(canvasId, revision);
   }
+}
+
+/** 十五审 Claude R1：冲突或主保存跳过他页草稿后清除陈旧修订号，触发下次编辑重新探测并交由恢复弹窗决策 */
+export function clearKnownDraftRevision(canvasId: number): void {
+  knownRevisionByCanvas.delete(canvasId);
 }
 
 export function getAdoptedDraftRevision(canvasId: number): number | undefined {
