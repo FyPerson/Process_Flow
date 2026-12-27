@@ -17,6 +17,7 @@ import {
   setStoredToken,
   type UserPublic,
 } from './api.ts';
+import { resetAllDraftClientState } from '../api/draftWriteFence.ts';
 
 const GUEST_FLAG_KEY = 'business-flow:guest';
 
@@ -57,7 +58,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setStatus('authenticated');
         })
         .catch(() => {
-          // token 过期或无效 → 清掉
+          // token 过期或无效 → 清掉并清空草稿会话缓存
+          resetAllDraftClientState();
           setStoredToken(null);
           setUser(null);
           if (sessionStorage.getItem(GUEST_FLAG_KEY) === '1') {
@@ -75,6 +77,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     const r = await apiLogin(username, password);
+    // 十二审 Claude R2：登录切换账号时清空上一账号遗留的草稿修订号与会话标识
+    resetAllDraftClientState();
     setStoredToken(r.token);
     sessionStorage.removeItem(GUEST_FLAG_KEY);
     setUser(r.user);
@@ -82,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    resetAllDraftClientState();
     setStoredToken(null);
     sessionStorage.removeItem(GUEST_FLAG_KEY);
     setUser(null);
@@ -89,6 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const continueAsGuest = useCallback(() => {
+    resetAllDraftClientState();
     setStoredToken(null);
     sessionStorage.setItem(GUEST_FLAG_KEY, '1');
     setUser(null);

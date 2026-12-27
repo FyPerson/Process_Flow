@@ -1,10 +1,11 @@
-// useDraftRecovery（阶段 4 P4E，方案 §4.6 + 判断点 2/3 + 十一审 Codex R4/R6）
+// useDraftRecovery（阶段 4 P4E，方案 §4.6 + 判断点 2/3 + 十二审 Codex R2/R3/R5 + Claude R1/R3/R4）
 //
 // 职责：
-// 1. 打开服务端画布时 GET /api/canvases/:cid/draft；命中（200）→ 弹恢复弹窗；404 → 记录服务端 revision
-// 2. localStorage 一次性迁移检测命中（旧 'saved-flow-data'）→ 独立队列保存，按顺序弹同款弹窗（source=legacy_local_storage）
-// 3. 服务端草稿与本地旧草稿队列完全分离：恢复/放弃/保留各自仅操作当前展示的对应来源，绝不互相覆盖或误删 saved-flow-data
-// 4. 服务端草稿在用户明确做出恢复/保留/放弃决策前不提前写入 knownRevision，防止弹窗未确认即被后台/离页静默覆盖
+// 1. 每次进入或切换画布时开启独立会话（beginDraftCanvasSession），清除旧会话修订号与 clientId 归属，
+//    并先完成服务端 GET /api/canvases/:cid/draft 探测后才放行 legacy localStorage 展示（保证严格服务端优先）；
+// 2. 服务端草稿与本地旧草稿队列分槽存储，且服务端待恢复记录强绑定 canvasId 与会话编号，切画布立即清空防串号；
+// 3. 服务端草稿若 JSON 解析或结构校验失败，弹出损坏提示并提供「放弃草稿」CAS 清理出口，避免自动保存永久停摆；
+// 4. 服务端草稿在用户明确点击恢复/保留/放弃前不提前写入 knownRevision，防止弹窗停留期间被静默覆盖。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,8 +14,10 @@ import {
   type ApiError,
 } from '../api/canvases';
 import {
+  beginDraftCanvasSession,
   bumpDraftAdoptionEpoch,
   clearAdoptedDraftRevision,
+  clearDraftCanvasSession,
   setAdoptedDraftRevision,
   setKnownDraftRevision,
 } from '../api/draftWriteFence';
@@ -25,7 +28,9 @@ import { isMultiCanvasProject } from '../types/flow';
 const LEGACY_LOCAL_STORAGE_KEY = 'saved-flow-data';
 
 interface PendingServerDraft {
-  project: MultiCanvasProject;
+  canvasId: number;
+  project: MultiCanvasProject | null;
+  corrupt: boolean;
   revision: number;
   baseVersion: number;
   currentVersion: number;
@@ -63,11 +68,15 @@ export function useDraftRecovery(
   options: UseDraftRecoveryOptions,
 ): UseDraftRecoveryReturn {
   const { canvasId, currentVersion, enabled, onRestore } = options;
-  // 十一审 Codex R6：服务端草稿与本地旧草稿分槽存储，按顺序展示，互不覆盖/误删
+  // 服务端草稿与本地旧草稿分槽存储；服务端探测未完成前不提前展示本地旧草稿（十二审 Codex R3）
   const [serverDraft, setServerDraft] = useState<PendingServerDraft | null>(null);
   const [legacyDraft, setLegacyDraft] = useState<PendingLegacyDraft | null>(null);
+  const [serverProbeDone, setServerProbeDone] = useState<boolean>(
+    () => !enabled || canvasId === null,
+  );
   const activeCanvasIdRef = useRef<number | null>(canvasId);
   const mountedRef = useRef(true);
+  const probeGenerationRef = useRef(0);
 
   useEffect(() => {
     activeCanvasIdRef.current = canvasId;
@@ -80,44 +89,96 @@ export function useDraftRecovery(
     };
   }, []);
 
-  // ---- 服务端草稿检测 ----
+  // ---- 画布会话隔离（十二审 Codex R2 + Claude R1）：进入/切离画布或启用态变化时刷新 clientId 并清除旧缓存 ----
   useEffect(() => {
-    if (!enabled || canvasId === null || currentVersion === null) {
-      // 切走或禁用时不主动清弹窗——让用户先处理；caller 切 canvas 触发 unmount 自然清
+    setServerDraft(null);
+    if (!enabled || canvasId === null) {
+      setServerProbeDone(true);
+      return;
+    }
+    setServerProbeDone(false);
+    beginDraftCanvasSession(canvasId);
+    const enteredCid = canvasId;
+    return () => {
+      clearDraftCanvasSession(enteredCid);
+    };
+  }, [enabled, canvasId]);
+
+  // ---- 服务端草稿检测（依赖 currentVersion 就绪后发起 GET /draft）----
+  useEffect(() => {
+    if (!enabled || canvasId === null) {
+      setServerDraft(null);
+      setServerProbeDone(true);
+      return;
+    }
+    if (currentVersion === null) {
+      // 画布元数据仍在加载中：保持探测未完成态，暂缓展示本地旧草稿（十二审 Codex R3）
+      setServerDraft(null);
+      setServerProbeDone(false);
       return;
     }
     let cancelled = false;
-    apiGetDraft(canvasId)
+    const myGeneration = ++probeGenerationRef.current;
+    const targetCid = canvasId;
+    const targetVer = currentVersion;
+    setServerProbeDone(false);
+
+    apiGetDraft(targetCid)
       .then((draft) => {
-        if (cancelled) return;
+        if (cancelled || probeGenerationRef.current !== myGeneration) return;
         const rev = typeof draft.revision === 'number' ? draft.revision : 0;
         try {
           const parsed = JSON.parse(draft.data);
           if (!isMultiCanvasProject(parsed)) {
-            console.warn('[draft recovery] draft.data 不是 MultiCanvasProject；跳过');
+            console.warn('[draft recovery] draft.data 不是 MultiCanvasProject；提供损坏草稿清理出口');
+            setServerDraft({
+              canvasId: targetCid,
+              project: null,
+              corrupt: true,
+              revision: rev,
+              baseVersion: draft.baseVersion,
+              currentVersion: targetVer,
+              savedAt: draft.savedAt,
+            });
             return;
           }
-          // 注意：此处不提前调 setKnownDraftRevision，待用户明确点击恢复/保留/放弃后再更新，
-          // 防止弹窗停留期间尚未确认就被离页/后台自动保存静默覆盖（十一审 Codex R4）
+          // 不提前调 setKnownDraftRevision，待用户明确点击恢复/保留/放弃后再授权写入
           setServerDraft({
+            canvasId: targetCid,
             project: parsed,
+            corrupt: false,
             revision: rev,
             baseVersion: draft.baseVersion,
-            currentVersion,
+            currentVersion: targetVer,
             savedAt: draft.savedAt,
           });
         } catch (err) {
-          console.warn('[draft recovery] draft.data parse 失败', err);
+          console.warn('[draft recovery] draft.data parse 失败；提供损坏草稿清理出口', err);
+          setServerDraft({
+            canvasId: targetCid,
+            project: null,
+            corrupt: true,
+            revision: rev,
+            baseVersion: draft.baseVersion,
+            currentVersion: targetVer,
+            savedAt: draft.savedAt,
+          });
         }
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (cancelled || probeGenerationRef.current !== myGeneration) return;
         const apiErr = err as ApiError;
+        setServerDraft(null);
         // 404 / no_draft 是正常情况；立即登记服务端权威 revision，允许后续编辑携带 expectedRevision 正常保存
         if (apiErr?.status === 404) {
-          setKnownDraftRevision(canvasId, typeof apiErr.revision === 'number' ? apiErr.revision : 0);
+          setKnownDraftRevision(targetCid, typeof apiErr.revision === 'number' ? apiErr.revision : 0);
         } else {
           console.warn('[draft recovery] GET draft failed', apiErr);
+        }
+      })
+      .finally(() => {
+        if (!cancelled && probeGenerationRef.current === myGeneration) {
+          setServerProbeDone(true);
         }
       });
     return () => {
@@ -139,17 +200,24 @@ export function useDraftRecovery(
     }
   }, []);
 
-  // 优先展示服务端草稿；服务端处理完毕后如仍有本地旧草稿则顺序接续展示
+  // 仅取与当前 canvasId 精确匹配的服务端草稿（十二审 Codex R5 + Claude R4）
+  const activeServerDraft = useMemo(
+    () => (serverDraft && canvasId !== null && serverDraft.canvasId === canvasId ? serverDraft : null),
+    [serverDraft, canvasId],
+  );
+
+  // 严格服务端优先：仅当服务端探测已完成且无待处理服务端草稿时，才展示本地旧草稿（十二审 Codex R3）
   const recoveryInfo = useMemo<DraftRecoveryInfo | null>(() => {
-    if (serverDraft) {
+    if (activeServerDraft) {
       return {
-        baseVersion: serverDraft.baseVersion,
-        currentVersion: serverDraft.currentVersion,
-        savedAt: serverDraft.savedAt,
+        baseVersion: activeServerDraft.baseVersion,
+        currentVersion: activeServerDraft.currentVersion,
+        savedAt: activeServerDraft.savedAt,
         source: 'server',
+        ...(activeServerDraft.corrupt ? { corrupt: true } : {}),
       };
     }
-    if (legacyDraft) {
+    if (serverProbeDone && legacyDraft) {
       return {
         baseVersion: 0,
         currentVersion: currentVersion ?? 0,
@@ -158,38 +226,48 @@ export function useDraftRecovery(
       };
     }
     return null;
-  }, [serverDraft, legacyDraft, currentVersion]);
+  }, [activeServerDraft, serverProbeDone, legacyDraft, currentVersion]);
 
   const handleRestore = useCallback(() => {
     if (serverDraft) {
-      // 用户确认恢复服务端草稿：登记已接管修订号（并解除 autosave 冲突阻塞），绝不触碰 legacyDraft / localStorage
-      if (canvasId !== null) {
-        setAdoptedDraftRevision(canvasId, serverDraft.revision);
+      // 上下文失配或损坏草稿：仅清理过期/无效服务端弹窗，绝不落入本地旧草稿分支
+      if (canvasId === null || serverDraft.canvasId !== canvasId || serverDraft.corrupt || !serverDraft.project) {
+        setServerDraft(null);
+        return;
       }
+      setAdoptedDraftRevision(serverDraft.canvasId, serverDraft.revision);
       onRestore(serverDraft.project);
       // 不删服务端草稿——保留作"恢复后未提交主版本时再次离开还能再恢复"
-      // 主版本保存成功后由 useMultiCanvas.save() 自动 DELETE draft
       setServerDraft(null);
       return;
     }
-    if (legacyDraft) {
+    if (serverProbeDone && legacyDraft) {
       onRestore(legacyDraft.project);
       setLegacyDraft(null);
-      // legacy 一次性迁移：仅在实际恢复该本地旧草稿时清理 localStorage
+      // legacy 一次性迁移：服务端探测已确认无冲突草稿，实际恢复本地旧草稿后再清理 localStorage
       try { localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY); } catch { /* ignore */ }
     }
-  }, [onRestore, serverDraft, legacyDraft, canvasId]);
+  }, [onRestore, serverDraft, serverProbeDone, legacyDraft, canvasId]);
 
   const handleDiscard = useCallback(() => {
-    if (serverDraft && canvasId !== null) {
-      const capturedCid = canvasId;
+    if (serverDraft) {
+      // 十二审 Codex R5：服务端记录存在但上下文已失效时直接终止，禁止落入 legacyDraft 分支误删本地草稿
+      if (canvasId === null || serverDraft.canvasId !== canvasId) {
+        setServerDraft(null);
+        return;
+      }
+      const capturedCid = serverDraft.canvasId;
       const capturedRev = serverDraft.revision;
       const capturedVer = serverDraft.currentVersion;
+      const capturedGen = probeGenerationRef.current;
       setServerDraft(null);
       // 显式放弃携带弹窗所展示草稿的 expectedRevision；
       // 若弹窗停留期间他页更新了草稿，服务端返回 staleIgnored 不误删，前端重新拉取最新草稿让用户重新确认
       void apiDeleteDraft(capturedCid, undefined, { expectedRevision: capturedRev })
         .then((res) => {
+          if (!mountedRef.current || activeCanvasIdRef.current !== capturedCid || probeGenerationRef.current !== capturedGen) {
+            return;
+          }
           if (res.deleted) {
             if (typeof res.revision === 'number') {
               setKnownDraftRevision(capturedCid, res.revision);
@@ -199,23 +277,49 @@ export function useDraftRecovery(
           } else if (res.staleIgnored) {
             void apiGetDraft(capturedCid)
               .then((fresh) => {
+                if (!mountedRef.current || activeCanvasIdRef.current !== capturedCid || probeGenerationRef.current !== capturedGen) {
+                  return;
+                }
                 const freshRev = typeof fresh.revision === 'number' ? fresh.revision : 0;
-                if (!mountedRef.current || activeCanvasIdRef.current !== capturedCid) return;
                 try {
                   const parsed = JSON.parse(fresh.data);
-                  if (!isMultiCanvasProject(parsed)) return;
+                  if (!isMultiCanvasProject(parsed)) {
+                    setServerDraft({
+                      canvasId: capturedCid,
+                      project: null,
+                      corrupt: true,
+                      revision: freshRev,
+                      baseVersion: fresh.baseVersion,
+                      currentVersion: capturedVer,
+                      savedAt: fresh.savedAt,
+                    });
+                    return;
+                  }
                   setServerDraft({
+                    canvasId: capturedCid,
                     project: parsed,
+                    corrupt: false,
                     revision: freshRev,
                     baseVersion: fresh.baseVersion,
                     currentVersion: capturedVer,
                     savedAt: fresh.savedAt,
                   });
                 } catch {
-                  // ignore corrupt draft
+                  setServerDraft({
+                    canvasId: capturedCid,
+                    project: null,
+                    corrupt: true,
+                    revision: freshRev,
+                    baseVersion: fresh.baseVersion,
+                    currentVersion: capturedVer,
+                    savedAt: fresh.savedAt,
+                  });
                 }
               })
               .catch((getErr) => {
+                if (!mountedRef.current || activeCanvasIdRef.current !== capturedCid || probeGenerationRef.current !== capturedGen) {
+                  return;
+                }
                 const apiErr = getErr as ApiError;
                 if (apiErr?.status === 404 && typeof apiErr.revision === 'number') {
                   setKnownDraftRevision(capturedCid, apiErr.revision);
@@ -229,27 +333,27 @@ export function useDraftRecovery(
         });
       return;
     }
-    if (legacyDraft) {
+    if (serverProbeDone && legacyDraft) {
       try { localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY); } catch { /* ignore */ }
       setLegacyDraft(null);
     }
-  }, [serverDraft, legacyDraft, canvasId]);
+  }, [serverDraft, serverProbeDone, legacyDraft, canvasId]);
 
   const handleKeep = useCallback(() => {
     if (serverDraft) {
-      // 用户已查看服务端草稿并主动选择"先留着"：确认已知修订号以允许后续有新编辑时正常保存，不删除服务端草稿也不影响 legacyDraft
-      if (canvasId !== null) {
-        setKnownDraftRevision(canvasId, serverDraft.revision);
-        bumpDraftAdoptionEpoch(canvasId);
+      if (canvasId !== null && serverDraft.canvasId === canvasId && !serverDraft.corrupt) {
+        // 用户已查看服务端草稿并主动选择"稍后再说"：确认已知修订号以允许后续新编辑正常保存，不删除服务端草稿
+        setKnownDraftRevision(serverDraft.canvasId, serverDraft.revision);
+        bumpDraftAdoptionEpoch(serverDraft.canvasId);
       }
       setServerDraft(null);
       return;
     }
-    if (legacyDraft) {
+    if (serverProbeDone && legacyDraft) {
       // legacy 留着 → 不清 localStorage，下次重开还会弹
       setLegacyDraft(null);
     }
-  }, [serverDraft, legacyDraft, canvasId]);
+  }, [serverDraft, serverProbeDone, legacyDraft, canvasId]);
 
   return { recoveryInfo, handleRestore, handleDiscard, handleKeep, markLegacyDraft };
 }

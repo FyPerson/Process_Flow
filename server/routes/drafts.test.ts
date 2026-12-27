@@ -1034,4 +1034,135 @@ describe('P4B drafts 路由契约', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('31. 十二审 Codex R1：主版本保存（直接保存与合并保存）在同一事务内原子推进 min_base_version，即使 DELETE 丢失或未达，旧页迟到 PUT 立即被拦截', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'atomic-save-min-base-version');
+    const pubRes = await fetch(`${baseUrl}/api/canvases/${cid}/publish`, {
+      method: 'POST',
+      headers: jsonHeader(ADMIN),
+      body: JSON.stringify({ published_note: 'for r12-r1' }),
+    });
+    assert.equal(pubRes.status, 200);
+
+    // 1. 直接保存主版本 v1 → v2，刻意不发送 DELETE /draft（模拟标签页立即关闭或 DELETE 失败）
+    const directSave = await fetch(`${baseUrl}/api/canvases/${cid}`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({
+        baseVersion: 1,
+        data: {
+          version: 2,
+          id: 'p',
+          name: 'v2-direct',
+          activeSheetId: 's1',
+          sheets: [{ id: 's1', name: 's1', nodes: [], connectors: [] }],
+        },
+      }),
+    });
+    assert.equal(directSave.status, 200);
+
+    // 重载前旧页面携带 baseVersion=1, expectedRevision=0 迟到 PUT → 未发 DELETE 也立即拦截，零草稿复活
+    const lateV1 = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({
+        data: JSON.stringify({ ghost: 'v1-before-delete' }),
+        baseVersion: 1,
+        clientId: 'tab_before_reload',
+        clientSeq: 1,
+        expectedRevision: 0,
+      }),
+    });
+    assert.equal(lateV1.status, 200);
+    assert.equal(((await lateV1.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+
+    const getAliceAfterDirect = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      headers: authHeader(ALICE),
+    });
+    assert.equal(getAliceAfterDirect.status, 404);
+
+    // 2. BOB 推进公共画布 v2 → v3，随后 ALICE 基于 v2 走合并保存推进至 v4（同样不发 DELETE）
+    const bobSave = await fetch(`${baseUrl}/api/canvases/${cid}`, {
+      method: 'PUT',
+      headers: jsonHeader(BOB),
+      body: JSON.stringify({
+        baseVersion: 2,
+        data: {
+          version: 2,
+          id: 'p',
+          name: 'v3-bob',
+          activeSheetId: 's1',
+          sheets: [
+            {
+              id: 's1',
+              name: 's1',
+              nodes: [
+                { id: 'n_bob', name: 'Bob节点', type: 'process', position: { x: 10, y: 10 }, size: { width: 120, height: 50 }, expandable: false },
+              ],
+              connectors: [],
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(bobSave.status, 200);
+
+    const aliceMergedSave = await fetch(`${baseUrl}/api/canvases/${cid}`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({
+        baseVersion: 2,
+        data: {
+          version: 2,
+          id: 'p',
+          name: 'v2-direct',
+          activeSheetId: 's1',
+          sheets: [
+            {
+              id: 's1',
+              name: 's1',
+              nodes: [
+                { id: 'n_alice', name: 'Alice节点', type: 'process', position: { x: 200, y: 10 }, size: { width: 120, height: 50 }, expandable: false },
+              ],
+              connectors: [],
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(aliceMergedSave.status, 200);
+    const mergedBody = (await aliceMergedSave.json()) as { merged?: boolean; version: number };
+    assert.equal(mergedBody.merged, true);
+    assert.equal(mergedBody.version, 4);
+
+    // 合并保存事务已推进 ALICE 的 min_base_version=4：基于 v3 的迟到 PUT 立即拦截
+    const lateV3 = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({
+        data: JSON.stringify({ ghost: 'v3-stale' }),
+        baseVersion: 3,
+        clientId: 'tab_old_v3',
+        clientSeq: 1,
+        expectedRevision: 0,
+      }),
+    });
+    assert.equal(lateV3.status, 200);
+    assert.equal(((await lateV3.json()) as { staleIgnored?: boolean }).staleIgnored, true);
+
+    // BOB 仍可基于其已保存的 v3 写草稿（ALICE 的 min_base_version=4 不影响 BOB）
+    const bobV3Draft = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(BOB),
+      body: JSON.stringify({
+        data: JSON.stringify({ bob: 'v3-ok' }),
+        baseVersion: 3,
+        clientId: 'tab_bob',
+        clientSeq: 1,
+        expectedRevision: 0,
+      }),
+    });
+    assert.equal(bobV3Draft.status, 200);
+    assert.equal(((await bobV3Draft.json()) as { staleIgnored?: boolean }).staleIgnored, undefined);
+  });
 });

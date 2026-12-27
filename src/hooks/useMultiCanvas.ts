@@ -893,14 +893,14 @@ export function useMultiCanvas(
       throw new Error('no canvasId; call createOnServer first');
     }
 
-    // 十一审 Codex R7：先进入引用计数暂停态（覆盖整个主保存与草稿清理周期，不受慢保存超时影响），
+    // 十二审 Codex R6：按 canvasId 进入引用计数暂停态（仅锁当前保存的画布，不误锁用户切去的另一画布），
     // 再捕获删除写戳与已接管草稿修订号，保证保存期间不会有更高 seq 的草稿 PUT 抢先落库
     saveInFlightRef.current = true;
     setSaving(true);
     setServerError(null);
-    pauseDraftAutosave();
+    pauseDraftAutosave(capturedCanvasId);
     const capturedSeq = changeSeqRef.current;
-    const deleteDraftStamp = nextDraftWriteStamp();
+    const deleteDraftStamp = nextDraftWriteStamp(capturedCanvasId);
     const adoptedDraftRevision = getAdoptedDraftRevision(capturedCanvasId);
     try {
       const result = await apiSaveCanvas(capturedCanvasId, capturedVersion, current);
@@ -1082,8 +1082,8 @@ export function useMultiCanvas(
       // saving 是本次 operation 自己打开的全局 UI 状态，不按 canvas 身份关 ——
       // saveInFlightRef 已保证全局互斥，唯一的 owner 就是当前这次 save，无条件释放
       setSaving(false);
-      // 十一审 Codex R7：释放引用计数锁并保留 2s 尾缓冲（既覆盖任意慢保存周期，也维持保存结束瞬间的防竞争缓冲）
-      releaseMainSavePause(2000);
+      // 十二审 Codex R6：仅释放当前画布的引用计数锁并保留 2s 尾缓冲
+      releaseMainSavePause(capturedCanvasId, 2000);
     }
   }, []);
 

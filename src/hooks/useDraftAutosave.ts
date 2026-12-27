@@ -42,43 +42,64 @@ const KEEPALIVE_PAYLOAD_MAX_BYTES = 60 * 1024; // 60KB 留 4KB 余量给 headers
 // 用模块级 ref 跨 hook 共享，避免 React Context 跨多个 hook 的复杂度
 // ===========================================================================
 
-// 十一审 Codex R7：用引用计数 activeMainSaveCount 覆盖完整的主保存与草稿清理周期（不因慢保存超过 5s/15s 提前恢复），
-// 并在 releaseMainSavePause 中保留短尾缓冲（graceMs），避免主保存结束瞬间与定时 tick 竞态
-const moduleScopedActiveMainSaveCount = { current: 0 };
-const moduleScopedPauseUntilRef = { current: 0 };
-// 五审 Claude R3：主版本保存暂停草稿期间主动取消在途普通 tick，缩小与 DELETE draft 竞争窗口
-const activeTickAbortCallbacks = new Set<() => void>();
+// 十二审 Codex R6：按 canvasId 隔离主保存暂停引用计数、尾缓冲与在途取消回调，
+// 避免画布 A 慢保存期间切到画布 B 时误暂停 B 的定时与离页草稿兜底
+const activeMainSaveCountByCanvas = new Map<number, number>();
+const pauseUntilByCanvas = new Map<number, number>();
+const activeTickAbortByCanvas = new Map<number, Set<() => void>>();
 
-export function isDraftAutosavePaused(): boolean {
-  return moduleScopedActiveMainSaveCount.current > 0 || Date.now() < moduleScopedPauseUntilRef.current;
+export function isDraftAutosavePaused(canvasId?: number | null): boolean {
+  if (canvasId === undefined || canvasId === null) {
+    for (const count of activeMainSaveCountByCanvas.values()) {
+      if (count > 0) return true;
+    }
+    const now = Date.now();
+    for (const until of pauseUntilByCanvas.values()) {
+      if (now < until) return true;
+    }
+    return false;
+  }
+  const activeCount = activeMainSaveCountByCanvas.get(canvasId) ?? 0;
+  if (activeCount > 0) return true;
+  const pauseUntil = pauseUntilByCanvas.get(canvasId) ?? 0;
+  return Date.now() < pauseUntil;
 }
 
-export function pauseDraftAutosave(durationMs = 0): void {
-  moduleScopedActiveMainSaveCount.current += 1;
+export function pauseDraftAutosave(canvasId: number, durationMs = 0): void {
+  activeMainSaveCountByCanvas.set(canvasId, (activeMainSaveCountByCanvas.get(canvasId) ?? 0) + 1);
   if (durationMs > 0) {
-    moduleScopedPauseUntilRef.current = Math.max(
-      moduleScopedPauseUntilRef.current,
-      Date.now() + durationMs,
-    );
+    const nextUntil = Math.max(pauseUntilByCanvas.get(canvasId) ?? 0, Date.now() + durationMs);
+    pauseUntilByCanvas.set(canvasId, nextUntil);
   }
-  for (const abortFn of activeTickAbortCallbacks) {
-    abortFn();
+  const aborters = activeTickAbortByCanvas.get(canvasId);
+  if (aborters) {
+    for (const abortFn of aborters) {
+      abortFn();
+    }
   }
 }
 
-export function releaseMainSavePause(graceMs = 2000): void {
-  moduleScopedActiveMainSaveCount.current = Math.max(0, moduleScopedActiveMainSaveCount.current - 1);
+export function releaseMainSavePause(canvasId: number, graceMs = 2000): void {
+  const nextCount = Math.max(0, (activeMainSaveCountByCanvas.get(canvasId) ?? 0) - 1);
+  if (nextCount === 0) {
+    activeMainSaveCountByCanvas.delete(canvasId);
+  } else {
+    activeMainSaveCountByCanvas.set(canvasId, nextCount);
+  }
   if (graceMs > 0) {
-    moduleScopedPauseUntilRef.current = Math.max(
-      moduleScopedPauseUntilRef.current,
-      Date.now() + graceMs,
-    );
+    const nextUntil = Math.max(pauseUntilByCanvas.get(canvasId) ?? 0, Date.now() + graceMs);
+    pauseUntilByCanvas.set(canvasId, nextUntil);
   }
 }
 
-export function resumeDraftAutosave(): void {
-  moduleScopedActiveMainSaveCount.current = 0;
-  moduleScopedPauseUntilRef.current = 0;
+export function resumeDraftAutosave(canvasId?: number): void {
+  if (canvasId === undefined) {
+    activeMainSaveCountByCanvas.clear();
+    pauseUntilByCanvas.clear();
+    return;
+  }
+  activeMainSaveCountByCanvas.delete(canvasId);
+  pauseUntilByCanvas.delete(canvasId);
 }
 
 // 主版本保存成功后：清空所有 useDraftAutosave 实例的 snapshot 基线
@@ -567,11 +588,30 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     }
 
     let cancelled = false;
+    const boundCid = canvasId;
     const abortActiveTick = () => {
       tickAbortRef.current?.abort();
       tickAbortRef.current = null;
     };
-    activeTickAbortCallbacks.add(abortActiveTick);
+    let cidAborters = activeTickAbortByCanvas.get(boundCid);
+    if (!cidAborters) {
+      cidAborters = new Set();
+      activeTickAbortByCanvas.set(boundCid, cidAborters);
+    }
+    cidAborters.add(abortActiveTick);
+
+    // 十二审 Codex R4：统一处理用户显式决策代数变化，同步解除冲突暂停态与 stale 原因快照阻塞（保留 413/429 独立阻塞）
+    const syncAdoptionEpoch = (cid: number) => {
+      const currentAdoptionEpoch = getDraftAdoptionEpoch(cid);
+      if (currentAdoptionEpoch !== lastSeenAdoptionEpochRef.current) {
+        lastSeenAdoptionEpochRef.current = currentAdoptionEpoch;
+        draftConflictBlockedRef.current = false;
+        if (blockedReasonRef.current === 'stale') {
+          blockedSnapshotRef.current = null;
+          blockedReasonRef.current = null;
+        }
+      }
+    };
 
     const tick = async () => {
       if (cancelled) return;
@@ -579,19 +619,14 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       if (inflightTickRef.current !== null && inflightTickRef.current.seq === writeSeqRef.current) {
         return;
       }
-      if (isDraftAutosavePaused()) return; // 主版本保存中暂停
 
       const cur = projectRef.current;
       const cid = canvasIdRef.current;
       const bv = baseVersionRef.current;
       if (cur === null || cid === null || bv === null) return;
+      if (isDraftAutosavePaused(cid)) return; // 仅本画布主版本保存中暂停
 
-      // 若用户在恢复弹窗中完成了显式决策（恢复/放弃/保留），安全解除跨页冲突暂停态
-      const currentAdoptionEpoch = getDraftAdoptionEpoch(cid);
-      if (currentAdoptionEpoch !== lastSeenAdoptionEpochRef.current) {
-        lastSeenAdoptionEpochRef.current = currentAdoptionEpoch;
-        draftConflictBlockedRef.current = false;
-      }
+      syncAdoptionEpoch(cid);
 
       const snapshot = canonicalizeProject(cur);
       const currentFlushKey = `${cid}:${bv}:${snapshot}`;
@@ -666,6 +701,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           // 服务端已存在未确认草稿 → 绝不静默覆盖，进入冲突暂停态保留本地编辑
           if (
             !cancelled &&
+            !isDraftAutosavePaused(cid) &&
             writeSeqRef.current === probeSeq &&
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv
@@ -679,7 +715,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         } catch (probeErr) {
           if (
             cancelled ||
-            isDraftAutosavePaused() ||
+            isDraftAutosavePaused(cid) ||
             writeSeqRef.current !== probeSeq ||
             canvasIdRef.current !== cid ||
             baseVersionRef.current !== bv
@@ -716,7 +752,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       tickAbortRef.current = abortController;
       const capturedResetVersion = moduleScopedSnapshotResetVersion.current;
       const capturedSeq = ++writeSeqRef.current;
-      const writeStamp = nextDraftWriteStamp();
+      const writeStamp = nextDraftWriteStamp(cid);
       const activeWrite: ActiveDraftWrite = { seq: capturedSeq, key: currentFlushKey };
       inflightTickRef.current = activeWrite;
       latestInflightWriteRef.current = activeWrite;
@@ -730,7 +766,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         });
         const contextStillCurrent = canCommitDraftWrite({
           cancelled,
-          paused: isDraftAutosavePaused(),
+          paused: isDraftAutosavePaused(cid),
           capturedSeq,
           currentSeq: writeSeqRef.current,
           capturedCanvasId: cid,
@@ -747,7 +783,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv &&
             moduleScopedSnapshotResetVersion.current === capturedResetVersion &&
-            isDraftAutosavePaused()
+            isDraftAutosavePaused(cid)
           ) {
             lastSnapshotRef.current = null;
             hasDraftOnServerRef.current = true;
@@ -788,7 +824,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       } catch (err) {
         const contextStillCurrent = canCommitDraftWrite({
           cancelled,
-          paused: isDraftAutosavePaused(),
+          paused: isDraftAutosavePaused(cid),
           capturedSeq,
           currentSeq: writeSeqRef.current,
           capturedCanvasId: cid,
@@ -805,7 +841,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv &&
             moduleScopedSnapshotResetVersion.current === capturedResetVersion &&
-            isDraftAutosavePaused()
+            isDraftAutosavePaused(cid)
           ) {
             lastSnapshotRef.current = null;
             hasDraftOnServerRef.current = true;
@@ -860,24 +896,20 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
 
     const timer = setInterval(tick, DRAFT_AUTOSAVE_INTERVAL_MS);
 
-    // ---- 卸载兜底（codex P4 二/三审 + 债务 #44 + 十一审 Codex R2/R4/R7）----
+    // ---- 卸载兜底（codex P4 二/三审 + 债务 #44 + 十二审 Codex R2/R4/R6）----
     const flushOnUnload = () => {
       const cur = projectRef.current;
       const cid = canvasIdRef.current;
       const bv = baseVersionRef.current;
       if (cid !== null) {
-        const currentAdoptionEpoch = getDraftAdoptionEpoch(cid);
-        if (currentAdoptionEpoch !== lastSeenAdoptionEpochRef.current) {
-          lastSeenAdoptionEpochRef.current = currentAdoptionEpoch;
-          draftConflictBlockedRef.current = false;
-        }
+        syncAdoptionEpoch(cid);
       }
       const snapshot = cur !== null ? canonicalizeProject(cur) : '';
       // 按实际发送的 JSON 请求体（含双重转义与 clientId/clientSeq/expectedRevision）精确计算 UTF-8 字节数
-      const previewStamp = peekNextDraftWriteStamp();
+      const previewStamp = cid !== null ? peekNextDraftWriteStamp(cid) : null;
       const previewRevision = cid !== null ? getKnownDraftRevision(cid) : undefined;
       const bytes =
-        cur !== null
+        cur !== null && previewStamp !== null
           ? new Blob([
               buildPutDraftPayloadString({
                 data: snapshot,
@@ -899,7 +931,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           : null;
 
       const decision = evaluateUnloadFlush({
-        paused: isDraftAutosavePaused(),
+        paused: isDraftAutosavePaused(cid),
         hasProject: cur !== null,
         canvasId: cid,
         baseVersion: bv,
@@ -969,7 +1001,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       blockedReasonRef.current = null;
       const capturedResetVersion = moduleScopedSnapshotResetVersion.current;
       const capturedSeq = ++writeSeqRef.current;
-      const writeStamp = nextDraftWriteStamp();
+      const writeStamp = nextDraftWriteStamp(cid!);
       const activeWrite: ActiveDraftWrite = { seq: capturedSeq, key: decision.flushKey };
       inflightUnloadRef.current = activeWrite;
       latestInflightWriteRef.current = activeWrite;
@@ -982,7 +1014,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         .then((res) => {
           const contextStillCurrent = canCommitDraftWrite({
             cancelled,
-            paused: isDraftAutosavePaused(),
+            paused: isDraftAutosavePaused(cid!),
             capturedSeq,
             currentSeq: writeSeqRef.current,
             capturedCanvasId: cid!,
@@ -1028,7 +1060,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv &&
             moduleScopedSnapshotResetVersion.current === capturedResetVersion &&
-            isDraftAutosavePaused()
+            isDraftAutosavePaused(cid!)
           ) {
             lastSnapshotRef.current = null;
             hasDraftOnServerRef.current = true;
@@ -1038,7 +1070,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         .catch((err) => {
           const contextStillCurrent = canCommitDraftWrite({
             cancelled,
-            paused: isDraftAutosavePaused(),
+            paused: isDraftAutosavePaused(cid!),
             capturedSeq,
             currentSeq: writeSeqRef.current,
             capturedCanvasId: cid!,
@@ -1081,7 +1113,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
             canvasIdRef.current === cid &&
             baseVersionRef.current === bv &&
             moduleScopedSnapshotResetVersion.current === capturedResetVersion &&
-            isDraftAutosavePaused()
+            isDraftAutosavePaused(cid!)
           ) {
             lastSnapshotRef.current = null;
             hasDraftOnServerRef.current = true;
@@ -1110,7 +1142,13 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
 
     return () => {
       cancelled = true;
-      activeTickAbortCallbacks.delete(abortActiveTick);
+      const aborters = activeTickAbortByCanvas.get(boundCid);
+      if (aborters) {
+        aborters.delete(abortActiveTick);
+        if (aborters.size === 0) {
+          activeTickAbortByCanvas.delete(boundCid);
+        }
+      }
       // 五审 Claude R4：组件卸载或 SPA 切走时不强制 abort 已发出的在途 tick，
       // cancelled + seq 校验已阻止其污染状态，让在途草稿自然落库避免丢数据
       clearInterval(timer);

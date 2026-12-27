@@ -145,6 +145,30 @@ export function getDraftRevision(input: { userId: number; canvasId: number }): n
   return readDraftRevisionRow(db, input.userId, input.canvasId)?.revision ?? 0;
 }
 
+/**
+ * 在主版本保存（saveCanvas）的同一 SQLite 事务内原子推进当前用户对该画布的 min_base_version 下界
+ * （十二审 Codex R1：消除主版本保存与后续 DELETE /draft 之间的非原子窗口，即使页面立即关闭或 DELETE 失败，
+ * 重载前旧页面迟到的低 baseVersion PUT 亦会被立即拦截，且按 user_id 隔离不误伤其他用户）。
+ */
+export function advanceDraftMinBaseVersionInTx(
+  db: ReturnType<typeof getDb>,
+  userId: number,
+  canvasId: number,
+  minBaseVersion: number,
+  now: number,
+): void {
+  db.prepare(
+    `INSERT INTO draft_revisions (
+       user_id, canvas_id, revision, owner_client_id, owner_start_revision,
+       min_base_version, has_tagged_client, updated_at
+     )
+     VALUES (?, ?, 0, NULL, 0, ?, 0, ?)
+     ON CONFLICT(user_id, canvas_id) DO UPDATE
+     SET min_base_version=MAX(draft_revisions.min_base_version, excluded.min_base_version),
+         updated_at=excluded.updated_at`,
+  ).run(userId, canvasId, minBaseVersion, now);
+}
+
 /** 获取草稿（不存在返 null；存在时附带当前权威修订号 revision） */
 export function getDraft(input: { userId: number; canvasId: number }): DraftRow | null {
   const db = getDb();

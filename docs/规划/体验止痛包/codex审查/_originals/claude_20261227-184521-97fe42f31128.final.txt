@@ -1,0 +1,80 @@
+{
+  "verdict": "allow_with_conditions",
+  "summary": "静态审查未发现 critical/high 问题。第 11 轮 R1–R9 的主体修复在给定代码中基本闭环：服务端在单事务内完成序号栅栏、min_base_version 下界、严格 expectedRevision 和同端连续归属判断；客户端冲突后不再静默采纳他页修订号；主保存暂停改为引用计数；DraftSandbox 统一走 useBlocker；PM2 应用名改为按列精确匹配。剩余 4 个中等问题集中在客户端修订号缓存和恢复弹窗的作用域：同一 SPA 会话重入画布时旧修订号未失效、缓存未按用户隔离、无法解析的草稿会让自动保存长期停摆、恢复槽位未绑定 canvasId。另有 4 个低等问题。建议上线前优先处理 R1–R4，或确认其前置条件在本项目中不成立。本结论仅基于静态阅读，未执行任何测试，也不构成生产授权。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "medium",
+      "location": "src/api/draftWriteFence.ts knownRevisionByCanvas；src/hooks/useDraftAutosave.ts 切画布 effect、tick 与 flushOnUnload；server/services/drafts.ts putDraft/deleteDraft 的同客户端判定",
+      "evidence": "knownRevisionByCanvas 是模块级 Map，切画布或 enabled=false 时只重置各 ref，不清除该画布的 known/adopted 修订号。tick 仅在 getKnownDraftRevision(cid) === undefined 时才先 GET 探测。PAGE_CLIENT_ID 在整个页面生命周期内不变，服务端对同一 clientId 允许 exactMatch 或 sameClientUnbrokenStreak 写入，matchOwnOrExpected 删除也按 ownedBySelf 放行。",
+      "problem": "“未确认的服务端草稿不被静默覆盖”的保护只对首次进入有效。路径：用户在画布 X 自动保存草稿后，未保存主版本就离开，再在同一 SPA 会话中重入 X。若此时恢复用的 GET /draft 瞬时失败（仅 console.warn，不弹窗）或尚未返回，用户继续编辑后，tick 或离页写入会带着上次访问遗留的修订号直接通过 CAS，覆盖用户未看到的旧草稿。直接主保存也会因 ownedBySelf 删除该草稿。触发需要 GET 失败或延迟，概率较低，但后果是草稿内容丢失。",
+      "suggestion": "进入画布或自动保存会话重启时，清除该 canvasId 的 known/adopted 修订号，强制重新走 GET 或 probe。同时把“归属本页”的判定收窄到当前画布编辑会话，例如每次进入画布生成新的 clientId，或在恢复状态未确认时不发送按归属删除的请求。补充“同会话离开后重入且 GET 失败，再编辑或主保存”的用例。"
+    },
+    {
+      "id": "R2",
+      "severity": "medium",
+      "location": "src/api/draftWriteFence.ts setKnownDraftRevision 及三个模块级 Map",
+      "evidence": "三个 Map 均仅以 canvasId 为键，而服务端 draft_revisions 以 (user_id, canvas_id) 为键。setKnownDraftRevision 只在 revision > prev 时更新。给定材料中唯一的清理函数是 resetDraftCanvasRevisionsForTesting。",
+      "problem": "如果登出和切换账号不触发整页刷新，用户 A 在画布 X 的修订号（如 5）会残留给用户 B。B 的 GET 返回 404 且 revision=0 时，因 0 < 5 不会更新，后续 PUT 携带 expectedRevision=5，被判 staleIgnored，自动保存进入冲突暂停。主保存返回的较小修订号同样无法纠正，直到刷新页面。若两人的修订号恰好相同，还会绕过对 B 未确认草稿的探测保护。AuthContext 的登出实现未提供，无法确认是否整页刷新。",
+      "suggestion": "Map 键加入 userId，或在登录、登出、用户变化时清空三个 Map。若登出已强制整页刷新，请提供证据并在代码中注明该依赖。"
+    },
+    {
+      "id": "R3",
+      "severity": "medium",
+      "location": "src/hooks/useDraftRecovery.ts 服务端草稿检测 effect；src/hooks/useDraftAutosave.ts tick 的 probe 分支；server/services/drafts.ts deleteDraft",
+      "evidence": "草稿解析失败或 !isMultiCanvasProject(parsed) 时，恢复 hook 仅 console.warn 后返回，既不弹窗也不登记修订号。随后 probe 的 apiGetDraft 返回 200，将 draftConflictBlockedRef 置为 true。主保存删除时草稿不归属本页，也没有 adopted 修订号，因此返回 staleIgnored 并保留草稿。PUT 路由只校验 JSON 合法性，不校验业务结构。",
+      "problem": "只要服务端存在一份结构不兼容的草稿（例如旧格式存量数据），该用户在该画布上的自动保存就会持续停摆。主保存虽会解除一次阻塞，但修订号仍未知，下一轮 probe 会再次阻塞；刷新也无效。界面没有任何入口可清除这份草稿，只能人工处理数据库。",
+      "suggestion": "为不可解析的草稿提供明确出口：弹窗提示“草稿已损坏，是否放弃”，并用其 revision 执行条件删除。补充“服务端草稿为 {} 时仍能恢复自动保存”的用例。上线前可先检查存量 drafts 中是否有此类数据。"
+    },
+    {
+      "id": "R4",
+      "severity": "medium",
+      "location": "src/hooks/useDraftRecovery.ts PendingServerDraft、handleRestore、handleDiscard、handleKeep",
+      "evidence": "PendingServerDraft 不含 canvasId，三个处理函数都使用当前 props 的 canvasId 搭配 serverDraft.revision。canvasId 变化时不清空 serverDraft，注释称依赖“caller 切 canvas 触发 unmount 自然清”。但 useDraftAutosave 的注释明确写“切画布不依赖组件 unmount”，handleDiscard 也用 activeCanvasIdRef 防御 canvasId 变化，两处假设不一致。",
+      "problem": "若切换画布时组件不卸载（例如弹窗打开时使用浏览器后退/前进，而路由只换参数），画布 A 的弹窗会残留到画布 B。点击恢复会把 A 的内容载入 B；点击放弃会以 A 的修订号删除 B 的草稿，而修订号多为较小整数，存在碰撞可能。调用方未提供，无法确认是否以 key 强制卸载。",
+      "suggestion": "在 PendingServerDraft 中保存 canvasId，展示和处理前校验其等于当前 canvasId，并在 canvasId 变化时清空 serverDraft。若调用方已用 key={canvasId} 保证卸载，仍建议保留该校验。"
+    },
+    {
+      "id": "R5",
+      "severity": "low",
+      "location": "src/hooks/useDraftAutosave.ts DraftStatus 定义、stale_conflict 分支与 probe 命中 200 分支",
+      "evidence": "DraftStatus 中 'failed' 的语义为“网络/服务端失败，下周期重试”，而冲突暂停时同样 setStatus('failed')，此后 evaluateTickSync 持续返回 blocked。",
+      "problem": "冲突后自动保存实际已停止，但状态与可自动重试的网络失败相同，用户可能误以为稍后会自动恢复。同一用户的另一标签页保存主版本后，本页因 baseVersion < min_base_version 也会进入此状态，之后的编辑不再有草稿保护。",
+      "suggestion": "新增独立的 'conflict' 状态，明确提示“其他页面已更新草稿或版本，自动保存已暂停，请手动保存”，最好提供查看服务端草稿的入口。"
+    },
+    {
+      "id": "R6",
+      "severity": "low",
+      "location": "src/App.tsx appRouter",
+      "evidence": "createBrowserRouter 的两个顶层路由均未配置 errorElement 或 ErrorBoundary。",
+      "problem": "Data Router 会在根匹配处自带错误边界。迁移后，路由内的渲染异常会先被它捕获并显示默认英文错误页，应用外层若有自定义 ErrorBoundary 将不再收到这些异常。main.tsx 未提供，无法确认是否存在外层边界。",
+      "suggestion": "为两个顶层路由配置统一的 errorElement，复用现有错误页和日志上报逻辑。"
+    },
+    {
+      "id": "R7",
+      "severity": "low",
+      "location": "scripts/deploy.ps1 PM2 行匹配与列拆分",
+      "evidence": "新正则和 -split 均依赖字符类 [│|] 命中表格竖线，旧逻辑只匹配应用名。diff 中未见对控制台输出编码的设置。",
+      "problem": "若执行机以 GBK 等编码解码 ssh 输出，或 Windows PowerShell 5.1 读取无 BOM 的脚本，│ 可能变为乱码，导致找不到目标行并 exit 1。此时服务已经重启，会形成误报失败。AST 解析通过不能覆盖该情况。",
+      "suggestion": "确认脚本已设置 [Console]::OutputEncoding 为 UTF-8 且文件编码正确；更稳妥的做法是改用 pm2 jlist 的 JSON 输出，按 name 和 pm_uptime 判断。"
+    },
+    {
+      "id": "R8",
+      "severity": "low",
+      "location": "server/db/migrations/0007_draft_write_watermarks.sql draft_client_fences / draft_revisions",
+      "evidence": "两张表均无外键和清理机制。clientId 每次页面加载重新生成，因此每次加载后写过草稿或主保存过的画布都会新增一行 fence 记录。",
+      "problem": "fence 记录会长期单调增长，画布或用户删除后也会留下孤儿行。当前规模下性能影响很小。但若 canvases.id 可被复用，残留的 min_base_version 会拦截新画布的草稿写入。",
+      "suggestion": "按 updated_at 定期清理较久的 fence 记录（如 30 天以上），并在删除画布或用户时同步清理两张表。同时确认 canvases.id 使用 AUTOINCREMENT 或不会复用。"
+    }
+  ],
+  "unverified_checks": [
+    "未执行 tsc、npm test、vite build、PowerShell AST 解析或 Playwright E2E；867/867 与 8/8 等结果仅为材料陈述，测试源码也未提供。",
+    "AuthContext 未提供，无法确认登出或切换账号是否整页刷新（影响 R2 是否可触发）。",
+    "useDraftRecovery / useDraftAutosave 的调用方未提供，无法确认切画布是否卸载组件、弹窗期间是否禁止编辑、enabled 的具体条件，以及状态文案如何展示。",
+    "useMultiCanvas.ts 仅有 diff，无法完整核对保存期间切换画布的提前返回路径是否仍会清理草稿，以及版本状态更新与 DELETE 的先后顺序。",
+    "drafts、canvases 的建表语句和迁移执行器未提供，无法核对外键级联、id 复用、迁移的事务性，以及曾执行过旧版 0007 的环境是否会缺少新增列。",
+    "react-router-dom 的实际版本未提供，无法核对 useBlocker 与 createBrowserRouter 在该版本下的行为。",
+    "deploy.ps1 仅有 diff，未验证真实 PM2 表格输出、终端编码、列序，以及部署失败后的回滚流程。",
+    "未验证升级时仍打开旧版页面的用户体验：存量草稿所在画布的旧页面草稿写入和删除将收到 409，建议部署时通知用户刷新。"
+  ]
+}

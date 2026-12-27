@@ -70,6 +70,36 @@ if (-not (Test-Path $sshExe)) {
     exit 1
 }
 
+# 十二审 Codex R7 + Claude R7：用远端 node 解析 pm2 jlist，只输出纯 ASCII 精简 JSON
+# （规避 PowerShell ConvertFrom-Json 对环境变量大小写重名 key 报错，也彻底摆脱 pm2 list 表格竖线编码脆弱性）
+function Get-RemotePm2AppState {
+    param([string]$Target, [string]$AppName, [string]$SshBin)
+    $probeJs = "const fs=require('fs');const raw=fs.readFileSync(0,'utf8');const list=JSON.parse(raw);const app=list.find(p=>p&&p.name==='$AppName');if(!app){console.log(JSON.stringify({found:false}));}else{const env=app.pm2_env||{};console.log(JSON.stringify({found:true,pid:app.pid||0,status:env.status||'',pm_uptime:Number(env.pm_uptime||0),restart_time:Number(env.restart_time||0),now:Date.now()}));}"
+    $remoteProbe = "pm2 jlist | node -e `"$probeJs`""
+    $out = & $SshBin $Target $remoteProbe 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        return $null
+    }
+    $jsonLine = ($out | Where-Object { $_ -match '^\s*\{.*\}\s*$' } | Select-Object -Last 1)
+    if (-not $jsonLine) {
+        return $null
+    }
+    try {
+        return ($jsonLine | ConvertFrom-Json)
+    } catch {
+        return $null
+    }
+}
+
+Write-Host ""
+Write-Host "[1.5/5] 记录重启前 PM2 进程基线..." -ForegroundColor Yellow
+$beforePm2 = Get-RemotePm2AppState -Target $SshTarget -AppName $PM2AppName -SshBin $sshExe
+if ($beforePm2 -and $beforePm2.found) {
+    Write-Host "  重启前: pid=$($beforePm2.pid) status=$($beforePm2.status) restart_time=$($beforePm2.restart_time) pm_uptime=$($beforePm2.pm_uptime)" -ForegroundColor Gray
+} else {
+    Write-Host "  重启前: 未检测到已运行的 $PM2AppName 基线（首次启动或刚注册）" -ForegroundColor Gray
+}
+
 # 构造远端命令（一次性走完 install + build + restart）
 $buildPart = if ($SkipBuild) { '' } else { ' && npm run build' }
 $remoteCmd = "cd /d $ServerProjectDir && npm install --omit=dev --no-audit --no-fund && npm install --include=dev --no-audit --no-fund$buildPart && pm2 restart $PM2AppName --update-env"
@@ -93,53 +123,38 @@ Write-Host ""
 Write-Host "[3/5] 等 PM2 启动 3 秒..." -ForegroundColor Yellow
 Start-Sleep -Seconds 3
 
-# 4. 验 PM2 真重启了（uptime 必须 < 1m）
-# 不用 pm2 jlist —— 输出含重复 key（username vs USERNAME 等环境变量大小写冲突）
-# ConvertFrom-Json 会报 "duplicated keys"。改用 pm2 list 文本 + 正则
-# 关键（codex 兜底审 #1）：所有验证失败必须 exit 1，不能只 WARN 还说部署完成 —— 否则复刻了
-# 旧 hook"假绿字"问题，只是位置从 hook 搬到了 deploy 脚本
+# 4. 验 PM2 真重启了（精确匹配应用名 + 校验 online/pid + 对比重启前后 pm_uptime/restart_time + uptime < 60s）
+# 关键（codex 兜底审 #1 + 十二审 Codex R7 + Claude R7）：所有验证失败必须 exit 1，杜绝假绿字
 Write-Host ""
 Write-Host "[4/5] 验证 PM2 进程已重启..." -ForegroundColor Yellow
-$pm2Output = & $sshExe $SshTarget "pm2 list" 2>&1
-$pm2Exit = $LASTEXITCODE
-if ($pm2Exit -ne 0) {
-    Write-Host "  ✗ pm2 list 失败 (exit $pm2Exit)" -ForegroundColor Red
-    Write-Host "    server 端 PM2 异常，请手动 ssh 检查" -ForegroundColor Red
+$afterPm2 = Get-RemotePm2AppState -Target $SshTarget -AppName $PM2AppName -SshBin $sshExe
+if (-not $afterPm2 -or -not $afterPm2.found) {
+    Write-Host "  ✗ pm2 jlist 中找不到精确匹配的 $PM2AppName 进程" -ForegroundColor Red
+    Write-Host "    PM2 应用可能未注册或读取失败；尝试：ssh ... pm2 list" -ForegroundColor Red
     exit 1
 }
-# pm2 list 表格行：│ 3 │ business-flow │ ... │ 0s │ ... │
-# 按表格列精确匹配应用名（避免子串误命中如 business-flow-staging），并验证秒级 uptime 严格小于 60s
-$escapedApp = [regex]::Escape($PM2AppName)
-$targetLine = $pm2Output | Where-Object { $_ -match "[│|]\s*\d+\s*[│|]\s*$escapedApp\s*[│|]" } | Select-Object -First 1
-if (-not $targetLine) {
-    Write-Host "  ✗ pm2 list 输出里找不到精确匹配的 $PM2AppName 行" -ForegroundColor Red
-    Write-Host "    PM2 应用可能未注册；尝试：ssh ... pm2 start ecosystem.config.cjs" -ForegroundColor Red
+$uptimeMs = [Math]::Max(0, [int64]$afterPm2.now - [int64]$afterPm2.pm_uptime)
+$uptimeSec = [Math]::Floor($uptimeMs / 1000)
+Write-Host "  重启后: pid=$($afterPm2.pid) status=$($afterPm2.status) restart_time=$($afterPm2.restart_time) uptime=${uptimeSec}s" -ForegroundColor Gray
+if ($afterPm2.status -cne 'online' -or [int]$afterPm2.pid -le 0) {
+    Write-Host "  ✗ 进程未处于 online 状态或 PID 无效（status=$($afterPm2.status), pid=$($afterPm2.pid)）" -ForegroundColor Red
     exit 1
 }
-Write-Host "  原始行: $targetLine" -ForegroundColor Gray
-$cols = @($targetLine -split '[│|]' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-$uptimeCell = $null
-# pm2 list 标准列序：id(0) name(1) namespace(2) version(3) mode(4) pid(5) uptime(6) ...
-if ($cols.Count -ge 7 -and $cols[6] -match '^(\d+)([smhd])$') {
-    $uptimeCell = $cols[6]
-} elseif ($targetLine -match '[│|]\s*(\d+)([smhd])\s*[│|]') {
-    $uptimeCell = "$($matches[1])$($matches[2])"
+$stateAdvanced = $true
+if ($beforePm2 -and $beforePm2.found) {
+    $stateAdvanced = ([int64]$afterPm2.pm_uptime -gt [int64]$beforePm2.pm_uptime) -or ([int]$afterPm2.restart_time -gt [int]$beforePm2.restart_time)
 }
-if (-not $uptimeCell -or -not ($uptimeCell -match '^(\d+)([smhd])$')) {
-    Write-Host "  ✗ 找不到合法的 uptime 列（行里没有独立 \d+[smhd] 单元格）" -ForegroundColor Red
-    exit 1
-}
-$uptimeNum = [int]$matches[1]
-$uptimeUnit = $matches[2]
-Write-Host "  uptime: $uptimeNum$uptimeUnit"
-$reallyRestarted = ($uptimeUnit -eq 's' -and $uptimeNum -lt 60) -or ($uptimeUnit -eq 'm' -and $uptimeNum -eq 0)
-if (-not $reallyRestarted) {
-    Write-Host "  ✗ 进程未真重启（uptime=$uptimeNum$uptimeUnit >= 1m）" -ForegroundColor Red
-    Write-Host "    PM2 restart 失败但 ssh 命令返回 0；这是新位置的'假绿字'风险" -ForegroundColor Red
+if (-not $stateAdvanced) {
+    Write-Host "  ✗ 进程重启前后 pm_uptime 与 restart_time 均未推进，restart 未实际生效" -ForegroundColor Red
     Write-Host "    手动强制重启：ssh administrator@172.16.0.138 'pm2 restart $PM2AppName'" -ForegroundColor Red
     exit 1
 }
-Write-Host "  ✓ 进程真重启（uptime $uptimeNum$uptimeUnit < 1m）" -ForegroundColor Green
+if ($uptimeSec -ge 60) {
+    Write-Host "  ✗ 进程 uptime=${uptimeSec}s >= 60s，不符合刚刚重启预期" -ForegroundColor Red
+    Write-Host "    手动强制重启：ssh administrator@172.16.0.138 'pm2 restart $PM2AppName'" -ForegroundColor Red
+    exit 1
+}
+Write-Host "  ✓ 进程真重启（online, pid=$($afterPm2.pid), uptime=${uptimeSec}s, restart_time=$($afterPm2.restart_time)）" -ForegroundColor Green
 
 # 5. health 探活（mode 必须 == 'production'，dbWritable 必须 == true）
 # PM2 重启后端口刚绑定时偶发瞬时连接重置，增加最多 3 次短重试（间隔 2 秒）

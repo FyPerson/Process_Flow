@@ -29,11 +29,14 @@ import {
 } from './useDraftAutosave';
 import { buildPutDraftPayloadString, deleteDraft as apiDeleteDraft } from '../api/canvases';
 import {
+  beginDraftCanvasSession,
   clearAdoptedDraftRevision,
+  clearDraftCanvasSession,
   getAdoptedDraftRevision,
   getDraftClientId,
   getKnownDraftRevision,
   nextDraftWriteStamp,
+  resetAllDraftClientState,
   resetDraftCanvasRevisionsForTesting,
   setAdoptedDraftRevision,
   setKnownDraftRevision,
@@ -688,7 +691,7 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     assert.deepEqual(decision, { action: 'too_large' });
   });
 
-  it('3. draftWriteFence 纯内存唯一 clientId + 单调 clientSeq + 修订号跟踪，零 localStorage 依赖（十审 Codex R4/R5）', () => {
+  it('3. draftWriteFence 按画布会话隔离 clientId、重入刷新会话与账号切换整库清空（十二审 Codex R2 + Claude R1/R2）', () => {
     const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
     Object.defineProperty(globalThis, 'localStorage', {
       configurable: true,
@@ -698,12 +701,12 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     });
     try {
       resetDraftCanvasRevisionsForTesting();
-      const cid = getDraftClientId();
-      assert.ok(cid.startsWith('tab_') && cid.length >= 12);
-      const s1 = nextDraftWriteStamp();
-      const s2 = nextDraftWriteStamp();
-      assert.equal(s1.clientId, cid);
-      assert.equal(s2.clientId, cid);
+      const firstClientId = beginDraftCanvasSession(99);
+      assert.ok(firstClientId.startsWith('tab_') && firstClientId.length >= 12);
+      const s1 = nextDraftWriteStamp(99);
+      const s2 = nextDraftWriteStamp(99);
+      assert.equal(s1.clientId, firstClientId);
+      assert.equal(s2.clientId, firstClientId);
       assert.equal(s2.clientSeq, s1.clientSeq + 1);
 
       setKnownDraftRevision(99, 3);
@@ -713,6 +716,20 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       assert.equal(getKnownDraftRevision(99), 5);
       clearAdoptedDraftRevision(99);
       assert.equal(getAdoptedDraftRevision(99), undefined);
+
+      // 同一 SPA 会话切走并重入画布 99 → 生成新 clientId 且清空上次遗留的修订号缓存
+      clearDraftCanvasSession(99);
+      assert.equal(getKnownDraftRevision(99), undefined);
+      const secondClientId = beginDraftCanvasSession(99);
+      assert.notEqual(secondClientId, firstClientId);
+      assert.equal(getKnownDraftRevision(99), undefined);
+
+      // 登录/登出切换账号 → 清空全部画布缓存，不跨账号污染
+      setKnownDraftRevision(99, 7);
+      setKnownDraftRevision(100, 4);
+      resetAllDraftClientState();
+      assert.equal(getKnownDraftRevision(99), undefined);
+      assert.equal(getKnownDraftRevision(100), undefined);
     } finally {
       if (prevDesc) {
         Object.defineProperty(globalThis, 'localStorage', prevDesc);
@@ -849,7 +866,7 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     }) as typeof fetch;
 
     try {
-      const ownId = getDraftClientId();
+      const ownId = getDraftClientId(42);
       const res = await apiDeleteDraft(42);
       assert.equal(calls.length, 1, 'must NOT auto-retry DELETE on staleIgnored');
       assert.ok(
@@ -875,16 +892,18 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     }
   });
 
-  it('6. 十一审 Codex R7：引用计数主保存暂停锁不受慢保存超时影响，releaseMainSavePause(0) 后立即解除', () => {
+  it('6. 十二审 Codex R6：按 canvasId 隔离主保存引用计数暂停锁，保存 A 期间绝不误锁画布 B 的定时/离页保存', () => {
     resumeDraftAutosave();
-    assert.equal(isDraftAutosavePaused(), false);
-    pauseDraftAutosave();
-    assert.equal(isDraftAutosavePaused(), true);
-    pauseDraftAutosave();
-    releaseMainSavePause(0);
-    assert.equal(isDraftAutosavePaused(), true, 'still held by outer save');
-    releaseMainSavePause(0);
-    assert.equal(isDraftAutosavePaused(), false);
+    assert.equal(isDraftAutosavePaused(10), false);
+    assert.equal(isDraftAutosavePaused(20), false);
+    pauseDraftAutosave(10);
+    assert.equal(isDraftAutosavePaused(10), true);
+    assert.equal(isDraftAutosavePaused(20), false, 'canvas 20 must remain unpaused while saving canvas 10');
+    pauseDraftAutosave(10);
+    releaseMainSavePause(10, 0);
+    assert.equal(isDraftAutosavePaused(10), true, 'still held by outer save on canvas 10');
+    releaseMainSavePause(10, 0);
+    assert.equal(isDraftAutosavePaused(10), false);
     resumeDraftAutosave();
   });
 });

@@ -1,13 +1,12 @@
-// 客户端草稿唯一实例标识、单调写序号与画布修订号跟踪（十一审 Codex R1–R5）
+// 客户端草稿按画布会话隔离的唯一实例标识、单调写序号与修订号跟踪（十二审 Codex R2 + Claude R1/R2）
 //
 // 设计：
-// - clientId：每个页面实例在内存中一次性生成的唯一 ID（优先 crypto.randomUUID，零 localStorage 访问，
-//   杜绝双标签页并发初始化撞号与禁存储环境抛 SecurityError）；
-// - clientSeq：同页面实例内严格单调递增，PUT 与 DELETE 共享同一序号空间，供服务端 draft_client_fences 防乱序/防复活；
-// - knownRevision / adoptedRevision：按 canvasId 记录本页已确认的服务端权威草稿修订号与已恢复接管的修订号，
-//   knownRevision 仅通过 GET 404 / 成功 PUT / 成功 DELETE / 用户显式确认恢复或保留更新，
-//   绝不由 stale_conflict 回包静默采纳（防止未查看/未接管即覆盖他页草稿）；
-// - adoptionEpoch：仅在用户通过恢复弹窗明确决策（恢复/放弃/保留）时递增，用于安全解除跨页冲突暂停态。
+// - sessionClientIdByCanvas：每次进入画布（beginDraftCanvasSession）重新生成纯内存唯一 clientId（零 localStorage），
+//   既杜绝同页多标签页撞号与禁存储 SecurityError，也确保同一 SPA 会话离开并重入某画布时不会沿用上次访问的 ownedBySelf 权限；
+// - clientSeq：单调递增写序号，PUT 与 DELETE 共享同一序号空间，供服务端 draft_client_fences 防乱序/防复活；
+// - knownRevision / adoptedRevision：按 canvasId 记录当前会话已确认的权威修订号；切走/重入画布时清除，
+//   登录/登出/切换账号时通过 resetAllDraftClientState() 整库清空，绝不跨用户或跨重入残留；
+// - adoptionEpoch：仅在用户通过恢复弹窗明确决策（恢复/放弃/保留）时递增，用于安全解除跨页冲突暂停态与 stale 阻塞。
 
 function createUniqueClientId(): string {
   try {
@@ -21,10 +20,11 @@ function createUniqueClientId(): string {
   return `tab_${Date.now().toString(36)}_${rand}`;
 }
 
-const PAGE_CLIENT_ID = createUniqueClientId();
 let monotonicSeq = 0;
 
-// 按画布记录本页已确认可基于其写入的服务端权威草稿修订号
+// 按画布会话隔离的唯一客户端标识（进入画布时刷新，离开或切换账号时清空）
+const sessionClientIdByCanvas = new Map<number, string>();
+// 按画布记录本会话已确认可基于其写入的服务端权威草稿修订号
 const knownRevisionByCanvas = new Map<number, number>();
 // 按画布记录用户在恢复弹窗中明确点击"恢复"后接管的草稿修订号（用于未发首次 PUT 前直接主保存清理）
 const adoptedRevisionByCanvas = new Map<number, number>();
@@ -36,22 +36,56 @@ export interface DraftClientStamp {
   clientSeq: number;
 }
 
-export function getDraftClientId(): string {
-  return PAGE_CLIENT_ID;
+/** 获取指定画布当前会话的 clientId（尚未建立会话时惰性初始化） */
+export function getDraftClientId(canvasId: number): string {
+  let id = sessionClientIdByCanvas.get(canvasId);
+  if (!id) {
+    id = createUniqueClientId();
+    sessionClientIdByCanvas.set(canvasId, id);
+  }
+  return id;
 }
 
-export function nextDraftWriteStamp(): DraftClientStamp {
+/**
+ * 为指定画布开启全新编辑/恢复会话（十二审 Codex R2 + Claude R1）：
+ * 生成全新的 clientId 并清空该画布上次访问遗留的 known/adopted 修订号，
+ * 强制新会话在 GET /draft 探测完成且用户明确决策前不得复用历史会话授权。
+ */
+export function beginDraftCanvasSession(canvasId: number): string {
+  const freshId = createUniqueClientId();
+  sessionClientIdByCanvas.set(canvasId, freshId);
+  knownRevisionByCanvas.delete(canvasId);
+  adoptedRevisionByCanvas.delete(canvasId);
+  return freshId;
+}
+
+/** 离开画布时清理该画布的会话缓存（避免重入或登出前残留） */
+export function clearDraftCanvasSession(canvasId: number): void {
+  sessionClientIdByCanvas.delete(canvasId);
+  knownRevisionByCanvas.delete(canvasId);
+  adoptedRevisionByCanvas.delete(canvasId);
+}
+
+/** 登录/登出/切换账号时清空所有画布的修订号、接管态与会话 clientId（十二审 Claude R2） */
+export function resetAllDraftClientState(): void {
+  sessionClientIdByCanvas.clear();
+  knownRevisionByCanvas.clear();
+  adoptedRevisionByCanvas.clear();
+  adoptionEpochByCanvas.clear();
+}
+
+export function nextDraftWriteStamp(canvasId: number): DraftClientStamp {
   monotonicSeq += 1;
   return {
-    clientId: PAGE_CLIENT_ID,
+    clientId: getDraftClientId(canvasId),
     clientSeq: monotonicSeq,
   };
 }
 
 /** 仅用于估算下一条 PUT 请求体字节数（不消费序号） */
-export function peekNextDraftWriteStamp(): DraftClientStamp {
+export function peekNextDraftWriteStamp(canvasId: number): DraftClientStamp {
   return {
-    clientId: PAGE_CLIENT_ID,
+    clientId: getDraftClientId(canvasId),
     clientSeq: monotonicSeq + 1,
   };
 }
@@ -90,7 +124,5 @@ export function bumpDraftAdoptionEpoch(canvasId: number): void {
 }
 
 export function resetDraftCanvasRevisionsForTesting(): void {
-  knownRevisionByCanvas.clear();
-  adoptedRevisionByCanvas.clear();
-  adoptionEpochByCanvas.clear();
+  resetAllDraftClientState();
 }

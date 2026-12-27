@@ -378,7 +378,7 @@ export async function deleteDraft(
   preCapturedStamp?: DraftClientStamp,
   options?: { expectedRevision?: number; matchOwnOrExpected?: boolean; minBaseVersion?: number },
 ): Promise<DeleteDraftResponse> {
-  const stamp = preCapturedStamp ?? nextDraftWriteStamp();
+  const stamp = preCapturedStamp ?? nextDraftWriteStamp(canvasId);
   const qs = new URLSearchParams({
     clientId: stamp.clientId,
     clientSeq: String(stamp.clientSeq),

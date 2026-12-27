@@ -15,6 +15,7 @@ import { computeDelta, DataIntegrityError } from './merge/computeDelta.ts';
 import { tryMerge } from './merge/tryMerge.ts';
 import type { Conflict, MergeReport, MultiCanvasProjectShape } from './merge/types.ts';
 import { logConflictResolution } from './conflict_logs.ts';
+import { advanceDraftMinBaseVersionInTx } from './drafts.ts';
 import {
   asProjectShape,
   PermissionError,
@@ -776,6 +777,9 @@ export function saveCanvas(input: SaveCanvasInput): SaveCanvasResult {
       // codex 隐藏判断点 8：合并成功路径必须复用 syncNodesMetaFromDeltaB（B 删 sheet 时 annotations 同事务清理）
       syncNodesMetaFromDeltaB(db, id, deltaB, user, now);
 
+      // 十二审 Codex R1：在主版本提交同一 SQLite 事务内原子推进该用户的草稿防复活下界 min_base_version
+      advanceDraftMinBaseVersionInTx(db, user.id, id, newVersion, now);
+
       // Day 3 D-2：写 conflict_logs auto_merged（含 report + debugDelta）
       logConflictResolution(db, {
         canvasId: id,
@@ -879,6 +883,9 @@ export function saveCanvas(input: SaveCanvasInput): SaveCanvasResult {
 
     // 8. 同步 nodes_meta + 删除被物删节点的 annotations —— 复用 helper
     syncNodesMetaFromDeltaB(db, id, deltaB, user, now);
+
+    // 9. 十二审 Codex R1：在主版本提交同一 SQLite 事务内原子推进该用户的草稿防复活下界 min_base_version
+    advanceDraftMinBaseVersionInTx(db, user.id, id, newVersion, now);
 
     return { ok: true, version: newVersion, merged: false };
   });

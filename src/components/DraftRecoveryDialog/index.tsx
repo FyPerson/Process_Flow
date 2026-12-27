@@ -12,6 +12,8 @@ export interface DraftRecoveryInfo {
   currentVersion: number;
   savedAt: number;
   source: 'server' | 'legacy_local_storage';
+  /** 十二审 Claude R3：服务端草稿内容损坏/结构不兼容时提供明确放弃清理出口，避免自动保存永久停摆 */
+  corrupt?: boolean;
 }
 
 interface Props {
@@ -27,7 +29,8 @@ function formatTime(ts: number): string {
 }
 
 export function DraftRecoveryDialog({ info, onRestore, onDiscard, onKeep }: Props) {
-  const isOutdated = info.source === 'server' && info.baseVersion < info.currentVersion;
+  const isCorrupt = Boolean(info.corrupt);
+  const isOutdated = !isCorrupt && info.source === 'server' && info.baseVersion < info.currentVersion;
   const isLegacy = info.source === 'legacy_local_storage';
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const keepBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -51,10 +54,18 @@ export function DraftRecoveryDialog({ info, onRestore, onDiscard, onKeep }: Prop
         aria-labelledby="draft-recovery-title"
       >
         <h3 id="draft-recovery-title" className="draft-recovery-title">
-          {isLegacy ? '检测到本地草稿（旧版）' : '检测到未保存的草稿'}
+          {isCorrupt
+            ? '检测到无法解析的草稿'
+            : isLegacy
+              ? '检测到本地草稿（旧版）'
+              : '检测到未保存的草稿'}
         </h3>
         <div className="draft-recovery-body">
-          {isLegacy ? (
+          {isCorrupt ? (
+            <p className="draft-recovery-warning">
+              ⚠️ 服务端存在一份结构损坏或格式不兼容的旧草稿（{formatTime(info.savedAt)}），无法恢复，且会暂停当前画布的草稿自动保存。建议点击「放弃草稿」清理后继续编辑。
+            </p>
+          ) : isLegacy ? (
             <p>
               在你的浏览器本地缓存里发现了之前的草稿。当前版本已经使用服务端保存，旧的本地草稿可能不再需要。
             </p>
@@ -72,13 +83,15 @@ export function DraftRecoveryDialog({ info, onRestore, onDiscard, onKeep }: Prop
           )}
         </div>
         <div className="draft-recovery-actions">
-          <button
-            type="button"
-            className="draft-recovery-btn draft-recovery-btn--primary"
-            onClick={onRestore}
-          >
-            恢复草稿
-          </button>
+          {!isCorrupt && (
+            <button
+              type="button"
+              className="draft-recovery-btn draft-recovery-btn--primary"
+              onClick={onRestore}
+            >
+              恢复草稿
+            </button>
+          )}
           <button
             ref={keepBtnRef}
             type="button"
