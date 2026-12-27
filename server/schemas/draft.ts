@@ -1,4 +1,4 @@
-// Zod schemas for /api/canvases/:cid/draft（阶段 4 P4B）
+// Zod schemas for /api/canvases/:cid/draft（阶段 4 P4B + 体验止痛包十审 CAS 协议）
 //
 // data 字段为 JSON 字符串（客户端先 JSON.stringify 整个 FlowDefinition / MultiCanvasProject）
 // 服务端不再校验 data 内部 schema（避免双倍 zod 成本，且 PUT canvases 时会再校验）。
@@ -13,15 +13,19 @@ export const PutDraftRequestSchema = z
   .object({
     data: z.string().min(1), // JSON 字符串，至少 1 字节
     baseVersion: z.number().int().nonnegative(),
-    // 五审 Codex R1：可选跨重载单调写代次与写序号（向后兼容旧调用方，零表迁移），
-    // 服务端按 (userId, canvasId) 维护高水位，在 SQLite 事务内原子拦截同会话/跨重载/DELETE 后乱序旧写
-    clientGen: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    // 十审收口：可选成对客户端唯一实例标识与单调写序号 + 可选服务端权威修订号 CAS（向后兼容旧调用方）
+    clientId: z.string().min(1).max(64).optional(),
     clientSeq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    expectedRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict()
   .refine(
-    (v) => (v.clientGen === undefined) === (v.clientSeq === undefined),
-    { message: 'clientGen and clientSeq must be provided together' },
+    (v) => (v.clientId === undefined) === (v.clientSeq === undefined),
+    { message: 'clientId and clientSeq must be provided together' },
+  )
+  .refine(
+    (v) => v.expectedRevision === undefined || v.clientId !== undefined,
+    { message: 'expectedRevision requires clientId and clientSeq' },
   );
 
 export type PutDraftRequest = z.infer<typeof PutDraftRequestSchema>;

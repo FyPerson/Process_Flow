@@ -3,7 +3,7 @@
 
 import type { MultiCanvasProject } from '../types/flow.ts';
 import type { Conflict, SaveCanvasResultClient } from './canvases.types.ts';
-import { nextDraftWriteStamp } from './draftWriteFence';
+import { type DraftClientStamp, nextDraftWriteStamp } from './draftWriteFence';
 
 const TOKEN_KEY = 'business-flow:jwt';
 
@@ -26,6 +26,9 @@ export interface ApiError {
   // PUT 409 conflict 真合并冲突时携带（Day 3 取舍审 high 风险 1 修法）
   // D-3 已建 canvases.types.ts Conflict 镜像，类型从 unknown[] 收紧到 Conflict[]
   conflicts?: Conflict[];
+  // GET /draft 404 或 409 stale_draft_client 时服务端携带的当前权威草稿修订号
+  revision?: number;
+  currentRevision?: number;
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit & { authed?: boolean }): Promise<T> {
@@ -104,6 +107,8 @@ async function apiFetch<T>(path: string, init?: RequestInit & { authed?: boolean
       // Day 3 取舍审 high 风险 1：解析 409 conflict 的 conflicts 数组让 hook 拿到
       // 类型从服务端契约保证（详见 src/api/canvases.types.contract.test.ts）
       conflicts: Array.isArray(obj?.conflicts) ? (obj.conflicts as Conflict[]) : undefined,
+      revision: typeof obj?.revision === 'number' ? obj.revision : undefined,
+      currentRevision: typeof obj?.currentRevision === 'number' ? obj.currentRevision : undefined,
     };
     throw err;
   }
@@ -284,9 +289,10 @@ export interface DraftPayload {
   data: string; // JSON 字符串（FlowDefinition / MultiCanvasProject 序列化）
   baseVersion: number;
   savedAt: number;
+  revision?: number;
 }
 
-/** 取草稿；不存在抛 ApiError status=404 + error="no_draft" */
+/** 取草稿；不存在抛 ApiError status=404 + error="no_draft"（附当前 revision） */
 export async function getDraft(canvasId: number): Promise<DraftPayload> {
   const r = await apiFetch<{ draft: DraftPayload }>(
     `/api/canvases/${canvasId}/draft`,
@@ -294,42 +300,41 @@ export async function getDraft(canvasId: number): Promise<DraftPayload> {
   return r.draft;
 }
 
-/** 序列化 PUT /draft 实际发送的 JSON 请求体（五审 Codex R5：供离页 keepalive 60KB 字节校验复用） */
+/** 序列化 PUT /draft 实际发送的 JSON 请求体（供离页 keepalive 60KB 字节校验复用） */
 export function buildPutDraftPayloadString(input: {
   data: string;
   baseVersion: number;
-  clientGen?: number;
+  clientId?: string;
   clientSeq?: number;
+  expectedRevision?: number;
 }): string {
   const payload: {
     data: string;
     baseVersion: number;
-    clientGen?: number;
+    clientId?: string;
     clientSeq?: number;
+    expectedRevision?: number;
   } = { data: input.data, baseVersion: input.baseVersion };
-  if (input.clientGen !== undefined && input.clientSeq !== undefined) {
-    payload.clientGen = input.clientGen;
+  if (input.clientId !== undefined && input.clientSeq !== undefined) {
+    payload.clientId = input.clientId;
     payload.clientSeq = input.clientSeq;
+    if (input.expectedRevision !== undefined) {
+      payload.expectedRevision = input.expectedRevision;
+    }
   }
   return JSON.stringify(payload);
-}
-
-export interface DraftWriteWatermarkClient {
-  clientGen: number;
-  clientSeq: number;
 }
 
 export interface PutDraftResponse {
   ok: true;
   savedAt: number;
+  revision?: number;
   staleIgnored?: boolean;
-  currentWatermark?: DraftWriteWatermarkClient;
+  currentRevision?: number;
 }
 
-/** 上传草稿；413 too large / 429 quota 通过 ApiError 抛出。
- *  keepalive=true 在 visibilitychange/pagehide 兜底场景下使用（判断点 5）。
- *  五/六审 Codex R1–R2 + Claude R1：透传跨重载单调 clientGen/clientSeq 供服务端事务内拦截乱序旧写，
- *  返回 staleIgnored + currentWatermark 供存活客户端提升代次重发，绝不把被忽略的写入当成成功。 */
+/** 上传草稿；413 too large / 429 quota / 409 stale_draft_client 通过 ApiError 抛出。
+ *  keepalive=true 在 visibilitychange/pagehide 兜底场景下使用（判断点 5）。 */
 export async function putDraft(
   canvasId: number,
   data: string,
@@ -337,8 +342,9 @@ export async function putDraft(
   options?: {
     keepalive?: boolean;
     signal?: AbortSignal;
-    clientGen?: number;
+    clientId?: string;
     clientSeq?: number;
+    expectedRevision?: number;
   },
 ): Promise<PutDraftResponse> {
   return apiFetch<PutDraftResponse>(
@@ -348,8 +354,9 @@ export async function putDraft(
       body: buildPutDraftPayloadString({
         data,
         baseVersion,
-        clientGen: options?.clientGen,
+        clientId: options?.clientId,
         clientSeq: options?.clientSeq,
+        expectedRevision: options?.expectedRevision,
       }),
       keepalive: options?.keepalive,
       signal: options?.signal,
@@ -360,30 +367,33 @@ export async function putDraft(
 export interface DeleteDraftResponse {
   ok: true;
   deleted: boolean;
+  revision?: number;
   staleIgnored?: boolean;
-  currentWatermark?: DraftWriteWatermarkClient;
+  currentRevision?: number;
 }
 
-/** 删草稿（幂等；八/九审 Codex R1 + Claude R1：
- *  绝不在发送前自动从 localStorage 窃取其他标签页的更高代次；支持调用方预捕获写戳及 matchOwnGen=true
- *  条件删除（主保存清理只删本页代次草稿，绝不误删他页代次较新草稿）。） */
+/** 删草稿（幂等；十审 CAS 协议：支持预捕获写戳、expectedRevision 精确匹配及 matchOwnOrExpected 条件删除） */
 export async function deleteDraft(
   canvasId: number,
-  preCapturedStamp?: DraftWriteWatermarkClient,
-  options?: { matchOwnGen?: boolean },
+  preCapturedStamp?: DraftClientStamp,
+  options?: { expectedRevision?: number; matchOwnOrExpected?: boolean },
 ): Promise<DeleteDraftResponse> {
   const stamp = preCapturedStamp ?? nextDraftWriteStamp();
   const qs = new URLSearchParams({
-    clientGen: String(stamp.clientGen),
+    clientId: stamp.clientId,
     clientSeq: String(stamp.clientSeq),
   });
-  if (options?.matchOwnGen) {
-    qs.set('matchOwnGen', '1');
+  if (options?.expectedRevision !== undefined) {
+    qs.set('expectedRevision', String(options.expectedRevision));
+  }
+  if (options?.matchOwnOrExpected) {
+    qs.set('matchOwnOrExpected', '1');
   }
   const res = await apiFetch<{
     ok: true;
+    revision?: number;
     staleIgnored?: boolean;
-    currentWatermark?: DraftWriteWatermarkClient;
+    currentRevision?: number;
   }>(
     `/api/canvases/${canvasId}/draft?${qs.toString()}`,
     {
@@ -391,13 +401,13 @@ export async function deleteDraft(
     },
   );
   if (res.staleIgnored) {
-    console.warn('[draft] delete ignored as stale (newer draft/watermark exists)', res.currentWatermark);
+    console.warn('[draft] delete ignored as stale/unmatched', res.currentRevision);
     return {
       ok: true,
       deleted: false,
       staleIgnored: true,
-      currentWatermark: res.currentWatermark,
+      currentRevision: res.currentRevision,
     };
   }
-  return { ok: true, deleted: true };
+  return { ok: true, deleted: true, revision: res.revision };
 }

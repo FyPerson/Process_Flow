@@ -1,26 +1,18 @@
-// /api/canvases/:cid/draft 路由（阶段 4 P4B，方案 §4.6）
+// /api/canvases/:cid/draft 路由（阶段 4 P4B，方案 §4.6 + 体验止痛包十审 CAS 协议）
 //
 // 鉴权：requireAuth（游客无草稿语义）
 // 权限：canRead（看不到的画布也不该能存草稿）
 // 三个端点：
-//   GET    /api/canvases/:cid/draft  → 取当前用户对该画布的草稿；404 表示无草稿
-//   PUT    /api/canvases/:cid/draft  → 上传/覆盖草稿；413 too large / 429 quota / 400 invalid
-//   DELETE /api/canvases/:cid/draft  → 幂等删除（不存在也返 ok）
-//
-// 错误码语义（判断点 7 + 隐含约束）：
-// - 413 + error="draft_too_large"：单画布草稿 > 2MB
-// - 429 + error="draft_quota_exceeded"：用户草稿数 >= 200
-// - 400 + error="draft_corrupted"：data 不是合法 JSON（保留：当前不做内部 schema 校验，
-//   客户端 PUT 时已经 JSON.stringify 过；如未来加 schema 校验在此返）
-//
-// 注意：PUT body 含完整 JSON 字符串，可能逼近 2MB；express.json 全局已 limit=2mb
+//   GET    /api/canvases/:cid/draft  → 取当前用户对该画布的草稿（附 revision）；404 亦附当前 revision
+//   PUT    /api/canvases/:cid/draft  → 上传/覆盖草稿（支持 clientId/clientSeq/expectedRevision CAS）；413 / 429 / 409 / 400
+//   DELETE /api/canvases/:cid/draft  → 幂等条件删除（支持 ?clientId=&clientSeq=&expectedRevision=&matchOwnOrExpected=1）
 
 import { Router, type Request, type Response } from 'express';
 import { requireAuth } from '../middleware/auth.ts';
 import { validateBody } from '../middleware/validate.ts';
 import { PutDraftRequestSchema } from '../schemas/draft.ts';
 import { canRead, getCanvasRow } from '../services/canvases.ts';
-import { deleteDraft, getDraft, putDraft } from '../services/drafts.ts';
+import { deleteDraft, getDraft, getDraftRevision, putDraft } from '../services/drafts.ts';
 
 export const draftsRouter: Router = Router();
 
@@ -60,7 +52,8 @@ draftsRouter.get(
     const user = req.user!;
     const draft = getDraft({ userId: user.id, canvasId: cid });
     if (!draft) {
-      res.status(404).json({ error: 'no_draft' });
+      const revision = getDraftRevision({ userId: user.id, canvasId: cid });
+      res.status(404).json({ error: 'no_draft', revision });
       return;
     }
     res.json({
@@ -69,6 +62,7 @@ draftsRouter.get(
         data: draft.data, // JSON 字符串原样返回；客户端 JSON.parse
         baseVersion: draft.base_version,
         savedAt: draft.saved_at,
+        revision: draft.revision,
       },
     });
   },
@@ -91,8 +85,8 @@ draftsRouter.put(
 
     // 校验顺序：
     // 1. 字节数（防 JSON.parse 大字符串 OOM 风险）→ 413 draft_too_large
-    // 2. JSON 合法性（codex P4 二审 #8：不让脏数据入库导致恢复弹窗 console.warn 跳过）→ 400 draft_corrupted
-    // 3. 配额检查 + upsert（service 层）→ 429 draft_quota_exceeded / 200 ok
+    // 2. JSON 合法性（codex P4 二审 #8）→ 400 draft_corrupted
+    // 3. 单客户端栅栏 + 修订号 CAS + 配额检查 + upsert（service 层单事务）
     const dataBytes = Buffer.byteLength(body.data, 'utf-8');
     if (dataBytes > 2 * 1024 * 1024) {
       res.status(413).json({
@@ -116,15 +110,16 @@ draftsRouter.put(
       canvasId: cid,
       data: body.data,
       baseVersion: body.baseVersion,
-      clientGen: body.clientGen,
+      clientId: body.clientId,
       clientSeq: body.clientSeq,
+      expectedRevision: body.expectedRevision,
     });
 
     if (!result.ok) {
       res.status(result.status!).json({
         error: result.error,
         message: result.message,
-        ...(result.currentWatermark ? { currentWatermark: result.currentWatermark } : {}),
+        ...(result.currentRevision !== undefined ? { currentRevision: result.currentRevision } : {}),
       });
       return;
     }
@@ -132,14 +127,14 @@ draftsRouter.put(
       ok: true,
       savedAt: result.savedAt,
       ...(result.staleIgnored
-        ? { staleIgnored: true, currentWatermark: result.currentWatermark }
-        : {}),
+        ? { staleIgnored: true, currentRevision: result.currentRevision }
+        : { revision: result.revision }),
     });
   },
 );
 
 // =====================================================================
-// DELETE /api/canvases/:cid/draft（幂等；支持可选 ?clientGen=&clientSeq= 推进防复活水位）
+// DELETE /api/canvases/:cid/draft（幂等；支持 clientId/clientSeq/expectedRevision/matchOwnOrExpected）
 // =====================================================================
 draftsRouter.delete(
   '/api/canvases/:cid/draft',
@@ -149,43 +144,73 @@ draftsRouter.delete(
     if (cid === null) return;
     if (!checkCanvasReadable(cid, req, res)) return;
 
-    const rawGen = req.query.clientGen;
+    const rawClientId = req.query.clientId;
     const rawSeq = req.query.clientSeq;
-    let clientGen: number | undefined;
+    const rawExpectedRev = req.query.expectedRevision;
+    let clientId: string | undefined;
     let clientSeq: number | undefined;
-    if (rawGen !== undefined || rawSeq !== undefined) {
-      const parsedGen = Number(rawGen);
-      const parsedSeq = Number(rawSeq);
+    let expectedRevision: number | undefined;
+
+    if (rawClientId !== undefined || rawSeq !== undefined) {
       if (
-        !Number.isSafeInteger(parsedGen) ||
-        parsedGen <= 0 ||
-        !Number.isSafeInteger(parsedSeq) ||
-        parsedSeq <= 0
+        typeof rawClientId !== 'string' ||
+        rawClientId.length === 0 ||
+        rawClientId.length > 64
       ) {
-        res.status(400).json({ error: 'invalid_input', message: 'invalid clientGen/clientSeq' });
+        res.status(400).json({ error: 'invalid_input', message: 'invalid clientId' });
         return;
       }
-      clientGen = parsedGen;
+      const parsedSeq = Number(rawSeq);
+      if (!Number.isSafeInteger(parsedSeq) || parsedSeq <= 0) {
+        res.status(400).json({ error: 'invalid_input', message: 'invalid clientSeq' });
+        return;
+      }
+      clientId = rawClientId;
       clientSeq = parsedSeq;
     }
 
-    const matchOwnGen = req.query.matchOwnGen === '1' || req.query.matchOwnGen === 'true';
+    if (rawExpectedRev !== undefined) {
+      const parsedRev = Number(rawExpectedRev);
+      if (!Number.isSafeInteger(parsedRev) || parsedRev < 0) {
+        res.status(400).json({ error: 'invalid_input', message: 'invalid expectedRevision' });
+        return;
+      }
+      expectedRevision = parsedRev;
+    }
+
+    const matchOwnOrExpected =
+      req.query.matchOwnOrExpected === '1' || req.query.matchOwnOrExpected === 'true';
+
+    if ((expectedRevision !== undefined || matchOwnOrExpected) && clientId === undefined) {
+      res.status(400).json({
+        error: 'invalid_input',
+        message: 'expectedRevision and matchOwnOrExpected require clientId and clientSeq',
+      });
+      return;
+    }
 
     const user = req.user!;
-    const result = deleteDraft({ userId: user.id, canvasId: cid, clientGen, clientSeq, matchOwnGen });
+    const result = deleteDraft({
+      userId: user.id,
+      canvasId: cid,
+      clientId,
+      clientSeq,
+      expectedRevision,
+      matchOwnOrExpected,
+    });
     if (!result.ok) {
       res.status(result.status!).json({
         error: result.error,
         message: result.message,
-        ...(result.currentWatermark ? { currentWatermark: result.currentWatermark } : {}),
+        ...(result.currentRevision !== undefined ? { currentRevision: result.currentRevision } : {}),
       });
       return;
     }
     res.json({
       ok: true,
       ...(result.staleIgnored
-        ? { staleIgnored: true, currentWatermark: result.currentWatermark }
-        : {}),
+        ? { staleIgnored: true, currentRevision: result.currentRevision }
+        : { revision: result.revision }),
     });
   },
 );

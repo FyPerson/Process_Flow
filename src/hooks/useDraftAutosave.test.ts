@@ -25,9 +25,14 @@ import {
 } from './useDraftAutosave';
 import { buildPutDraftPayloadString, deleteDraft as apiDeleteDraft } from '../api/canvases';
 import {
-  getDraftClientGen,
+  clearAdoptedDraftRevision,
+  getAdoptedDraftRevision,
+  getDraftClientId,
+  getKnownDraftRevision,
   nextDraftWriteStamp,
-  promoteDraftClientGen,
+  resetDraftCanvasRevisionsForTesting,
+  setAdoptedDraftRevision,
+  setKnownDraftRevision,
 } from '../api/draftWriteFence';
 import { deepEqualStorageNodes } from './useMultiCanvas';
 import { loadDraft, serializeDraftBusinessSnapshot } from '../pages/DraftSandbox/persistence';
@@ -659,8 +664,9 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     const wirePayload = buildPutDraftPayloadString({
       data: rawSnapshot,
       baseVersion: 3,
-      clientGen: 1735290000001,
+      clientId: 'tab_test_01',
       clientSeq: 4,
+      expectedRevision: 2,
     });
     const wireBytes = Buffer.byteLength(wirePayload, 'utf-8');
     assert.ok(rawBytes > 40_000 && rawBytes < 60 * 1024, `rawBytes=${rawBytes} should be under 60KB`);
@@ -678,55 +684,54 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     assert.deepEqual(decision, { action: 'too_large' });
   });
 
-  it('3. promoteDraftClientGen 仅在显式调用时单调提升代次且重置本代次序号（八审 Codex R2）', () => {
-    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
-    const store = new Map<string, string>();
-    (globalThis as Record<string, unknown>).localStorage = {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => store.set(k, v),
-      removeItem: (k: string) => store.delete(k),
-    };
+  it('3. draftWriteFence 纯内存唯一 clientId + 单调 clientSeq + 修订号跟踪，零 localStorage 依赖（十审 Codex R4/R5）', () => {
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Blocked by privacy mode', 'SecurityError');
+      },
+    });
     try {
-      const gen1 = getDraftClientGen();
+      resetDraftCanvasRevisionsForTesting();
+      const cid = getDraftClientId();
+      assert.ok(cid.startsWith('tab_') && cid.length >= 12);
       const s1 = nextDraftWriteStamp();
-      assert.equal(s1.clientGen, gen1);
-
-      // 兄弟标签页把更高代次写入 localStorage 后，本页未显式提代时继续保留原 gen1（不窃取他页代次）
-      const siblingGen = gen1 + 50_000;
-      store.set('business-flow:draft-client-gen:v1', String(siblingGen));
-      const sStillOld = nextDraftWriteStamp();
-      assert.equal(sStillOld.clientGen, gen1);
-
-      // 仅在用户产生新编辑意图显式调用 promoteDraftClientGen 时提升代次并重置 seq=1
-      const gen2 = promoteDraftClientGen(siblingGen);
-      assert.ok(gen2 > siblingGen);
       const s2 = nextDraftWriteStamp();
-      assert.equal(s2.clientGen, gen2);
-      assert.equal(s2.clientSeq, 1);
+      assert.equal(s1.clientId, cid);
+      assert.equal(s2.clientId, cid);
+      assert.equal(s2.clientSeq, s1.clientSeq + 1);
+
+      setKnownDraftRevision(99, 3);
+      assert.equal(getKnownDraftRevision(99), 3);
+      setAdoptedDraftRevision(99, 5);
+      assert.equal(getAdoptedDraftRevision(99), 5);
+      assert.equal(getKnownDraftRevision(99), 5);
+      clearAdoptedDraftRevision(99);
+      assert.equal(getAdoptedDraftRevision(99), undefined);
     } finally {
-      if (prevStorage === undefined) {
-        delete (globalThis as Record<string, unknown>).localStorage;
+      if (prevDesc) {
+        Object.defineProperty(globalThis, 'localStorage', prevDesc);
       } else {
-        (globalThis as Record<string, unknown>).localStorage = prevStorage;
+        delete (globalThis as Record<string, unknown>).localStorage;
       }
     }
   });
 
-  it('4. resolveDraftWriteOutcome：stale_conflict 失效旧基线并阻塞原快照；撤销回旧基线触发新编辑同步（八审 Codex R2/R3/R5）', () => {
+  it('4. resolveDraftWriteOutcome：stale_conflict 失效旧基线并阻塞原快照；撤销回旧基线触发新编辑同步（八至十审）', () => {
     const stale = resolveDraftWriteOutcome({
       staleIgnored: true,
-      watermarkGen: 500,
+      currentRevision: 5,
       sentSnapshot: '{"v":"C"}',
       currentSnapshot: '{"v":"C"}',
     });
     assert.deepEqual(stale, {
       kind: 'stale_conflict',
       blockSnapshot: '{"v":"C"}',
-      watermarkFloor: 500,
+      serverRevision: 5,
     });
 
     // 冲突后 lastSnapshot 已失效为 null、hasDraftOnServer=true、blockedSnapshot='{"v":"C"}'：
-    // 1) 停留在被拒快照 C → tick 与 unload 均不重放
     assert.deepEqual(
       evaluateTickSync(
         mkTickInput({
@@ -753,7 +758,7 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       ),
       { action: 'skip' },
     );
-    // 2) 用户撤销回先前曾保存的 A（A !== C，且旧基线 A 已失效为 null）→ 不误判 no_changes，正常 put A
+    // 用户撤销回先前曾保存的 A（A !== C，且旧基线 A 已失效为 null）→ 不误判 no_changes，正常 put A
     assert.deepEqual(
       evaluateTickSync(
         mkTickInput({
@@ -768,7 +773,7 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
       { action: 'put', consumeReset: false },
     );
 
-    // Codex R5：tick 发送 A 期间用户继续编辑为超阈值大快照 B → A 成功后仅更新 lastSnapshot=A，不将状态覆盖为 saved
+    // tick 发送 A 期间用户继续编辑为超阈值大快照 B → A 成功后仅更新 lastSnapshot=A，不将状态覆盖为 saved
     assert.deepEqual(
       resolveDraftWriteOutcome({
         staleIgnored: false,
@@ -795,20 +800,8 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
     );
   });
 
-  it('5. 客户端 deleteDraft 不窃取 localStorage 中他页更高代次，收到 staleIgnored 绝不二次重删（八审 Codex R1 + Claude R1）', async () => {
+  it('5. 客户端 deleteDraft 携带唯一 clientId 与条件参数，收到 staleIgnored 绝不二次重删（十审）', async () => {
     const prevFetch = globalThis.fetch;
-    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
-    const store = new Map<string, string>();
-    (globalThis as Record<string, unknown>).localStorage = {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => store.set(k, v),
-      removeItem: (k: string) => store.delete(k),
-    };
-    const ownGen = getDraftClientGen();
-    // 模拟同浏览器兄弟标签页 B 在 localStorage 写入了更高代次
-    const siblingGen = ownGen + 99_999;
-    store.set('business-flow:draft-client-gen:v1', String(siblingGen));
-
     const calls: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       calls.push(String(input));
@@ -816,36 +809,36 @@ describe('shouldEagerRebaseline & buildPutDraftPayloadString (五审 Codex R2/R5
         JSON.stringify({
           ok: true,
           staleIgnored: true,
-          currentWatermark: { clientGen: siblingGen, clientSeq: 5 },
+          currentRevision: 9,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }) as typeof fetch;
 
     try {
+      const ownId = getDraftClientId();
       const res = await apiDeleteDraft(42);
       assert.equal(calls.length, 1, 'must NOT auto-retry DELETE on staleIgnored');
       assert.ok(
-        calls[0].includes(`clientGen=${ownGen}&`),
-        `expected DELETE to use ownGen=${ownGen}, got ${calls[0]}`,
+        calls[0].includes(`clientId=${ownId}&`),
+        `expected DELETE to use own clientId=${ownId}, got ${calls[0]}`,
       );
       assert.equal(res.deleted, false);
       assert.equal(res.staleIgnored, true);
+      assert.equal(res.currentRevision, 9);
 
-      // 九审 Claude R4：传入预捕获写戳与 matchOwnGen=true 时，URL 精确透传预捕获写戳与条件删除参数
-      await apiDeleteDraft(42, { clientGen: 12345, clientSeq: 7 }, { matchOwnGen: true });
+      await apiDeleteDraft(
+        42,
+        { clientId: 'tab_fixed', clientSeq: 7 },
+        { expectedRevision: 3, matchOwnOrExpected: true },
+      );
       assert.equal(calls.length, 2);
       assert.ok(
-        calls[1].includes('clientGen=12345&clientSeq=7&matchOwnGen=1'),
-        `expected preCapturedStamp + matchOwnGen=1 in URL, got ${calls[1]}`,
+        calls[1].includes('clientId=tab_fixed&clientSeq=7&expectedRevision=3&matchOwnOrExpected=1'),
+        `expected preCapturedStamp + CAS params in URL, got ${calls[1]}`,
       );
     } finally {
       globalThis.fetch = prevFetch;
-      if (prevStorage === undefined) {
-        delete (globalThis as Record<string, unknown>).localStorage;
-      } else {
-        (globalThis as Record<string, unknown>).localStorage = prevStorage;
-      }
     }
   });
 });

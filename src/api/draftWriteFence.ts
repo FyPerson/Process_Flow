@@ -1,77 +1,82 @@
-// 客户端草稿写代次与单调写序号（五至八审 Codex R1–R2 + Claude R1–R2）
+// 客户端草稿唯一实例标识、单调写序号与画布修订号跟踪（十审 Codex R1–R5 + Claude R1–R3）
 //
 // 设计：
-// - clientGen：每次页面加载分配一次并写入 localStorage，绝不在获焦/切回前台/发 DELETE 前静默窃取其他标签页的更高代次；
-// - clientSeq：同一页面实例内单调递增，草稿 PUT 与 DELETE 共享同一序号空间；
-// - promoteDraftClientGen：仅在收到服务端 staleIgnored 阻塞历史快照、且用户在本页产生新编辑意图后显式调用。
+// - clientId：每个页面实例在内存中一次性生成的唯一 ID（优先 crypto.randomUUID，零 localStorage 访问，
+//   杜绝双标签页并发初始化撞号与禁存储环境抛 SecurityError）；
+// - clientSeq：同页面实例内严格单调递增，PUT 与 DELETE 共享同一序号空间，供服务端 draft_client_fences 防乱序/防复活；
+// - knownRevision / adoptedRevision：按 canvasId 记录本页已知的服务端权威草稿修订号与已恢复接管的修订号，
+//   供 PUT/DELETE 与服务端 draft_revisions 做严格 CAS。
 
-const GEN_STORAGE_KEY = 'business-flow:draft-client-gen:v1';
+function createUniqueClientId(): string {
+  try {
+    if (typeof globalThis.crypto?.randomUUID === 'function') {
+      return `tab_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+    }
+  } catch {
+    // fallback below
+  }
+  const rand = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+  return `tab_${Date.now().toString(36)}_${rand}`;
+}
 
-let cachedClientGen: number | null = null;
+const PAGE_CLIENT_ID = createUniqueClientId();
 let monotonicSeq = 0;
 
-function readStoredGen(): number {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const raw = localStorage.getItem(GEN_STORAGE_KEY);
-      const prev = raw ? Number(raw) : 0;
-      if (Number.isSafeInteger(prev) && prev > 0) return prev;
-    }
-  } catch {
-    // ignore storage access errors
-  }
-  return 0;
+// 按画布记录本页已知的服务端权威草稿修订号（来自 GET /draft 200/404 或最近一次成功 PUT/DELETE）
+const knownRevisionByCanvas = new Map<number, number>();
+// 按画布记录用户在恢复弹窗中明确点击"恢复"后接管的草稿修订号（用于未发首次 PUT 前直接主保存清理）
+const adoptedRevisionByCanvas = new Map<number, number>();
+
+export interface DraftClientStamp {
+  clientId: string;
+  clientSeq: number;
 }
 
-function writeStoredGen(gen: number): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(GEN_STORAGE_KEY, String(gen));
-    }
-  } catch {
-    // ignore storage access errors
-  }
+export function getDraftClientId(): string {
+  return PAGE_CLIENT_ID;
 }
 
-export function getDraftClientGen(): number {
-  if (cachedClientGen !== null) return cachedClientGen;
-  const prev = readStoredGen();
-  const nextGen = Math.max(Date.now(), prev + 1);
-  writeStoredGen(nextGen);
-  cachedClientGen = nextGen;
-  return nextGen;
-}
-
-// 九审 Codex R2 + Claude R1：浏览器环境下模块加载时即固定本页 clientGen，
-// 避免旧标签页延迟到首次 PUT/DELETE 才惰性分配而反超期间他页已写入的代次
-if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-  getDraftClientGen();
-}
-
-/** 仅在用户产生新编辑意图（快照变化解除 stale 阻塞）后显式提升本页代次至严格高于服务端已知水位 */
-export function promoteDraftClientGen(minGenExclusive = 0): number {
-  const current = cachedClientGen ?? 0;
-  const stored = readStoredGen();
-  const floor = Math.max(current, stored, minGenExclusive);
-  const nextGen = Math.max(Date.now(), floor + 1);
-  writeStoredGen(nextGen);
-  cachedClientGen = nextGen;
-  monotonicSeq = 0;
-  return nextGen;
-}
-
-export function nextDraftWriteStamp(): { clientGen: number; clientSeq: number } {
+export function nextDraftWriteStamp(): DraftClientStamp {
   monotonicSeq += 1;
   return {
-    clientGen: getDraftClientGen(),
+    clientId: PAGE_CLIENT_ID,
     clientSeq: monotonicSeq,
   };
 }
 
 /** 仅用于估算下一条 PUT 请求体字节数（不消费序号） */
-export function peekNextDraftWriteStamp(): { clientGen: number; clientSeq: number } {
+export function peekNextDraftWriteStamp(): DraftClientStamp {
   return {
-    clientGen: getDraftClientGen(),
+    clientId: PAGE_CLIENT_ID,
     clientSeq: monotonicSeq + 1,
   };
+}
+
+export function getKnownDraftRevision(canvasId: number): number | undefined {
+  return knownRevisionByCanvas.get(canvasId);
+}
+
+export function setKnownDraftRevision(canvasId: number, revision: number): void {
+  const prev = knownRevisionByCanvas.get(canvasId);
+  if (prev === undefined || revision > prev) {
+    knownRevisionByCanvas.set(canvasId, revision);
+  }
+}
+
+export function getAdoptedDraftRevision(canvasId: number): number | undefined {
+  return adoptedRevisionByCanvas.get(canvasId);
+}
+
+export function setAdoptedDraftRevision(canvasId: number, revision: number): void {
+  adoptedRevisionByCanvas.set(canvasId, revision);
+  setKnownDraftRevision(canvasId, revision);
+}
+
+export function clearAdoptedDraftRevision(canvasId: number): void {
+  adoptedRevisionByCanvas.delete(canvasId);
+}
+
+export function resetDraftCanvasRevisionsForTesting(): void {
+  knownRevisionByCanvas.clear();
+  adoptedRevisionByCanvas.clear();
 }

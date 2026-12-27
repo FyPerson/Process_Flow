@@ -18,7 +18,12 @@ import {
   deleteDraft as apiDeleteDraft,
   saveCanvas as apiSaveCanvas,
 } from '../api/canvases';
-import { nextDraftWriteStamp } from '../api/draftWriteFence';
+import {
+  clearAdoptedDraftRevision,
+  getAdoptedDraftRevision,
+  nextDraftWriteStamp,
+  setKnownDraftRevision,
+} from '../api/draftWriteFence';
 import type { Conflict, MergeReport } from '../api/canvases.types';
 import {
   pauseDraftAutosave,
@@ -887,10 +892,11 @@ export function useMultiCanvas(
       throw new Error('no canvasId; call createOnServer first');
     }
 
-    // 捕获发请求时的修改序号与草稿删除写戳（八审 Codex R1 + Claude R1：
-    // 写戳绑定在发起保存的时刻，若保存飞行期间另一标签页写入了更高代次草稿，随后的 DELETE 会被判 stale 不误删）
+    // 捕获发请求时的修改序号、草稿删除写戳与已接管草稿修订号（十审 CAS 协议：
+    // 写戳绑定在发起保存的时刻；服务端先推进本端防复活栅栏，再按本端归属或已接管修订号条件清理）
     const capturedSeq = changeSeqRef.current;
     const deleteDraftStamp = nextDraftWriteStamp();
+    const adoptedDraftRevision = getAdoptedDraftRevision(capturedCanvasId);
 
     saveInFlightRef.current = true;
     setSaving(true);
@@ -951,7 +957,18 @@ export function useMultiCanvas(
           bumpLoadRevision();
           setDirty(false);
           try {
-            await apiDeleteDraft(capturedCanvasId, deleteDraftStamp, { matchOwnGen: true });
+            const delRes = await apiDeleteDraft(capturedCanvasId, deleteDraftStamp, {
+              matchOwnOrExpected: true,
+              expectedRevision: adoptedDraftRevision,
+            });
+            if (delRes.deleted) {
+              if (typeof delRes.revision === 'number') {
+                setKnownDraftRevision(capturedCanvasId, delRes.revision);
+              }
+              clearAdoptedDraftRevision(capturedCanvasId);
+            } else if (delRes.staleIgnored) {
+              clearAdoptedDraftRevision(capturedCanvasId);
+            }
           } catch (delErr) {
             console.warn('[draft] delete after merged save failed', delErr);
           }
@@ -985,7 +1002,18 @@ export function useMultiCanvas(
       // 阶段 4 P4E + P4 三审 #3-a：主版本保存成功 → 清掉自己的草稿
       // 必须 await 让 DELETE 完成后再 reset+resume，否则旧 PUT 仍可能晚到把已删草稿复活
       try {
-        await apiDeleteDraft(capturedCanvasId, deleteDraftStamp, { matchOwnGen: true });
+        const delRes = await apiDeleteDraft(capturedCanvasId, deleteDraftStamp, {
+          matchOwnOrExpected: true,
+          expectedRevision: adoptedDraftRevision,
+        });
+        if (delRes.deleted) {
+          if (typeof delRes.revision === 'number') {
+            setKnownDraftRevision(capturedCanvasId, delRes.revision);
+          }
+          clearAdoptedDraftRevision(capturedCanvasId);
+        } else if (delRes.staleIgnored) {
+          clearAdoptedDraftRevision(capturedCanvasId);
+        }
       } catch (delErr) {
         console.warn('[draft] delete after main save failed', delErr);
       }

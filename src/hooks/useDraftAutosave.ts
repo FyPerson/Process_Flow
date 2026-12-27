@@ -15,10 +15,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildPutDraftPayloadString, putDraft, type ApiError } from '../api/canvases';
 import {
-  getDraftClientGen,
+  clearAdoptedDraftRevision,
+  getKnownDraftRevision,
   nextDraftWriteStamp,
   peekNextDraftWriteStamp,
-  promoteDraftClientGen,
+  setKnownDraftRevision,
 } from '../api/draftWriteFence';
 import type { MultiCanvasProject, CanvasSheet, FlowConnector } from '../types/flow';
 
@@ -136,7 +137,7 @@ export type DraftBlockReason = 'too_large' | 'quota' | 'stale';
 
 export interface DraftWriteOutcomeInput {
   staleIgnored: boolean;
-  watermarkGen?: number;
+  currentRevision?: number;
   sentSnapshot: string;
   currentSnapshot: string | null;
 }
@@ -145,7 +146,7 @@ export type DraftWriteOutcome =
   | {
       kind: 'stale_conflict';
       blockSnapshot: string;
-      watermarkFloor: number;
+      serverRevision: number | null;
     }
   | {
       kind: 'committed';
@@ -155,9 +156,9 @@ export type DraftWriteOutcome =
     };
 
 /**
- * 统一解析草稿 PUT 正常回包（七审 Codex R2 + R5 + Claude R4）：
- * - staleIgnored=true：绝不自动重放被拒绝的历史快照，也不报 saved；仅阻塞该历史快照并记录水位下界，
- *   待用户在本页产生新编辑意图（快照变化）时再提代写入新内容。
+ * 统一解析草稿 PUT 正常回包（七至十审 CAS 协议）：
+ * - staleIgnored=true：绝不自动重放被拒绝的历史快照，也不报 saved；阻塞该历史快照并记录服务端最新修订号，
+ *   待用户在本页产生新编辑意图（快照变化）时再以新修订号发起写入。
  * - staleIgnored=false：推进 lastSnapshot；仅在当前画布快照仍等于本次发送快照时置 saved。
  */
 export function resolveDraftWriteOutcome(input: DraftWriteOutcomeInput): DraftWriteOutcome {
@@ -165,7 +166,7 @@ export function resolveDraftWriteOutcome(input: DraftWriteOutcomeInput): DraftWr
     return {
       kind: 'stale_conflict',
       blockSnapshot: input.sentSnapshot,
-      watermarkFloor: input.watermarkGen ?? 0,
+      serverRevision: input.currentRevision ?? null,
     };
   }
   return {
@@ -371,11 +372,6 @@ export function canonicalizeProject(project: MultiCanvasProject): string {
 export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAutosaveReturn {
   const { canvasId, baseVersion, project, dirty = false, enabled, onLegacyLocalStorageDetected } = options;
 
-  // 九审 Codex R2：进入编辑页时确保本页 clientGen 已固定，避免延迟到首次写入才惰性分配
-  useEffect(() => {
-    getDraftClientGen();
-  }, []);
-
   const [status, setStatus] = useState<DraftStatus>('idle');
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
 
@@ -404,11 +400,11 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
   const lastCanvasIdRef = useRef<number | null>(canvasId);
   // 监听主版本保存触发的 snapshot 重置（resetDraftAutosaveSnapshot 调用后重抓基线）
   const lastSeenResetVersionRef = useRef<number>(moduleScopedSnapshotResetVersion.current);
-  // codex P4 二审 #2 + 七审 Codex R2：413/429/stale 后阻塞同 snapshot 自动重发，等用户产生新编辑（snapshot 变化）或 reset 清阻塞
+  // codex P4 二审 #2 + 十审 CAS：413/429/stale 后阻塞同 snapshot 自动重发，等用户产生新编辑（snapshot 变化）或 reset 清阻塞
   const blockedSnapshotRef = useRef<string | null>(null);
   const blockedReasonRef = useRef<DraftBlockReason | null>(null);
-  // 七审 Codex R2：仅记录服务端最新水位下界，不立即自动重放被拒历史快照；待用户在本页产生新编辑时再提代写入
-  const pendingWatermarkFloorRef = useRef<number>(0);
+  // 仅记录服务端返回的最新修订号，不立即重放被拒快照；待用户在本页产生新编辑意图时再采用该修订号写入
+  const pendingServerRevisionRef = useRef<number | null>(null);
   useEffect(() => {
     projectRef.current = project;
   }, [project]);
@@ -438,7 +434,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
-      pendingWatermarkFloorRef.current = 0;
+      pendingServerRevisionRef.current = null;
       // 六审 Codex R4：切换画布时清零上一张画布的保存时间与状态，防干净画布 B 沿用 A 的 saved 状态
       setLastSavedAt(null);
       setStatus('idle');
@@ -472,7 +468,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
-      // 九审 Claude R3：不在此处清零 pendingWatermarkFloorRef，避免先前 stale 冲突后保存主版本、紧接着的首次新编辑再撞一次 stale
+      // 保留 pendingServerRevisionRef（仅单调推进），避免先前 stale 冲突后保存主版本、紧接着的首次新编辑再撞一次 stale
       // 四审 Claude R2：主版本保存/重置后一并收敛 saving / failed / too_large / quota 为 no_changes
       setStatus((prev) =>
         prev === 'saving' || prev === 'failed' || prev === 'too_large' || prev === 'quota'
@@ -482,20 +478,20 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
     }
   }, [enabled, canvasId, project, baseVersion, dirty]);
 
-  // ---- 一次性 localStorage 迁移检测（判断点 3 codex 补充）----
+  // ---- 一次性 localStorage 迁移检测（判断点 3 codex 补充 + 十审 Codex R5：typeof localStorage 放入 try/catch）----
   // 用 ref 保证只触发一次，避免 enabled 切换时多次回调
   const legacyCheckedRef = useRef(false);
   useEffect(() => {
     if (legacyCheckedRef.current) return;
     legacyCheckedRef.current = true;
-    if (typeof localStorage === 'undefined') return;
     try {
+      if (typeof localStorage === 'undefined') return;
       const legacy = localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY);
       if (legacy && onLegacyLocalStorageDetected) {
         onLegacyLocalStorageDetected(legacy);
       }
     } catch {
-      // localStorage 访问失败（隐私模式等）→ silent
+      // localStorage 访问失败（隐私模式/禁存储 SecurityError 等）→ silent
     }
   }, [onLegacyLocalStorageDetected]);
 
@@ -512,7 +508,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       latestInflightWriteRef.current = null;
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
-      pendingWatermarkFloorRef.current = 0;
+      pendingServerRevisionRef.current = null;
       return;
     }
     if (canvasId === null) {
@@ -603,10 +599,10 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       const supersededDifferentInflight =
         latestInflightWriteRef.current !== null &&
         latestInflightWriteRef.current.key !== currentFlushKey;
-      // 若先前发生过跨页 stale 冲突且当前已是用户的新编辑，此时再提升 clientGen 并写入新内容（七审 Codex R2）
-      if (pendingWatermarkFloorRef.current > 0) {
-        promoteDraftClientGen(pendingWatermarkFloorRef.current);
-        pendingWatermarkFloorRef.current = 0;
+      // 若先前发生过跨页 stale 冲突且当前已是用户的新编辑，此时采用服务端最新修订号发起新写入
+      if (pendingServerRevisionRef.current !== null) {
+        setKnownDraftRevision(cid, pendingServerRevisionRef.current);
+        pendingServerRevisionRef.current = null;
       }
       blockedSnapshotRef.current = null;
       blockedReasonRef.current = null;
@@ -617,6 +613,7 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       const capturedResetVersion = moduleScopedSnapshotResetVersion.current;
       const capturedSeq = ++writeSeqRef.current;
       const writeStamp = nextDraftWriteStamp();
+      const expectedRevision = getKnownDraftRevision(cid);
       const activeWrite: ActiveDraftWrite = { seq: capturedSeq, key: currentFlushKey };
       inflightTickRef.current = activeWrite;
       latestInflightWriteRef.current = activeWrite;
@@ -624,8 +621,9 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       try {
         const res = await putDraft(cid, snapshot, bv, {
           signal: abortController.signal,
-          clientGen: writeStamp.clientGen,
+          clientId: writeStamp.clientId,
           clientSeq: writeStamp.clientSeq,
+          expectedRevision,
         });
         const contextStillCurrent = canCommitDraftWrite({
           cancelled,
@@ -640,8 +638,6 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           currentResetVersion: moduleScopedSnapshotResetVersion.current,
         });
         if (!contextStillCurrent) {
-          // 若仅因主版本保存暂停而未提交（上下文与序号均未变化）：
-          // 服务端状态暂未知，失效基线等主保存结束后重对齐（四审 Claude R2：不误标 failed）
           if (
             !cancelled &&
             writeSeqRef.current === capturedSeq &&
@@ -660,23 +656,24 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           projectRef.current !== null ? canonicalizeProject(projectRef.current) : null;
         const outcome = resolveDraftWriteOutcome({
           staleIgnored: Boolean(res.staleIgnored),
-          watermarkGen: res.currentWatermark?.clientGen ?? writeStamp.clientGen,
+          currentRevision: res.currentRevision,
           sentSnapshot: snapshot,
           currentSnapshot,
         });
         if (outcome.kind === 'stale_conflict') {
-          // 七/八审 Codex R2/R3：禁止自动重放被拒旧快照，立即失效旧基线（防撤销回旧基线误判 no_changes），
-          // 阻塞当前被拒快照并置 failed，仅记录水位下界待用户在本页产生新编辑意图时再提代写入
           lastSnapshotRef.current = null;
           hasDraftOnServerRef.current = true;
           blockedSnapshotRef.current = outcome.blockSnapshot;
           blockedReasonRef.current = 'stale';
-          pendingWatermarkFloorRef.current = Math.max(
-            pendingWatermarkFloorRef.current,
-            outcome.watermarkFloor,
-          );
+          if (outcome.serverRevision !== null) {
+            pendingServerRevisionRef.current = outcome.serverRevision;
+          }
           setStatus('failed');
           return;
+        }
+        if (typeof res.revision === 'number') {
+          setKnownDraftRevision(cid, res.revision);
+          clearAdoptedDraftRevision(cid);
         }
         lastSnapshotRef.current = outcome.lastSnapshot;
         hasDraftOnServerRef.current = true;
@@ -684,7 +681,6 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
           setLastSavedAt(Date.now());
           setStatus('saved');
         } else {
-          // 八审 Claude R3：保留大快照离页的 failed 告警不被覆盖，但将已无在途请求的 saving 收敛为 no_changes
           setStatus((prev) => (prev === 'saving' ? 'no_changes' : prev));
         }
       } catch (err) {
@@ -768,17 +764,23 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       const cid = canvasIdRef.current;
       const bv = baseVersionRef.current;
       const snapshot = cur !== null ? canonicalizeProject(cur) : '';
-      // 五审 Codex R5：按实际发送的 JSON 请求体（含双重转义与 clientGen/clientSeq）精确计算 UTF-8 字节数，
-      // 超过 60KB 阈值时直接走 too_large，绝不提前 abort 在途普通 tick
+      // 按实际发送的 JSON 请求体（含双重转义与 clientId/clientSeq/expectedRevision）精确计算 UTF-8 字节数
       const previewStamp = peekNextDraftWriteStamp();
+      const previewRevision =
+        pendingServerRevisionRef.current !== null
+          ? pendingServerRevisionRef.current
+          : cid !== null
+            ? getKnownDraftRevision(cid)
+            : undefined;
       const bytes =
         cur !== null
           ? new Blob([
               buildPutDraftPayloadString({
                 data: snapshot,
                 baseVersion: bv ?? 0,
-                clientGen: previewStamp.clientGen,
+                clientId: previewStamp.clientId,
                 clientSeq: previewStamp.clientSeq,
+                expectedRevision: previewRevision,
               }),
             ]).size
           : 0;
@@ -842,13 +844,13 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
         lastSnapshotRef.current = null;
         hasDraftOnServerRef.current = false;
       }
-      // 确认在 keepalive 容量内后再取消被取代的在途普通 tick；若用户已产生新编辑则先消费挂起的水位下界
+      // 确认在 keepalive 容量内后再取消被取代的在途普通 tick；若用户已产生新编辑则采用服务端最新修订号
       const supersededDifferentInflight =
         latestInflightWriteRef.current !== null &&
         latestInflightWriteRef.current.key !== decision.flushKey;
-      if (pendingWatermarkFloorRef.current > 0) {
-        promoteDraftClientGen(pendingWatermarkFloorRef.current);
-        pendingWatermarkFloorRef.current = 0;
+      if (pendingServerRevisionRef.current !== null) {
+        setKnownDraftRevision(cid!, pendingServerRevisionRef.current);
+        pendingServerRevisionRef.current = null;
       }
       tickAbortRef.current?.abort();
       tickAbortRef.current = null;
@@ -857,13 +859,15 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
       const capturedResetVersion = moduleScopedSnapshotResetVersion.current;
       const capturedSeq = ++writeSeqRef.current;
       const writeStamp = nextDraftWriteStamp();
+      const expectedRevision = getKnownDraftRevision(cid!);
       const activeWrite: ActiveDraftWrite = { seq: capturedSeq, key: decision.flushKey };
       inflightUnloadRef.current = activeWrite;
       latestInflightWriteRef.current = activeWrite;
       void putDraft(cid!, snapshot, bv!, {
         keepalive: true,
-        clientGen: writeStamp.clientGen,
+        clientId: writeStamp.clientId,
         clientSeq: writeStamp.clientSeq,
+        expectedRevision,
       })
         .then((res) => {
           const contextStillCurrent = canCommitDraftWrite({
@@ -883,22 +887,24 @@ export function useDraftAutosave(options: UseDraftAutosaveOptions): UseDraftAuto
               projectRef.current !== null ? canonicalizeProject(projectRef.current) : null;
             const outcome = resolveDraftWriteOutcome({
               staleIgnored: Boolean(res.staleIgnored),
-              watermarkGen: res.currentWatermark?.clientGen ?? writeStamp.clientGen,
+              currentRevision: res.currentRevision,
               sentSnapshot: snapshot,
               currentSnapshot,
             });
             if (outcome.kind === 'stale_conflict') {
-              // 七/八审 Codex R2/R3：禁止自动重放被拒旧快照，同步失效旧基线、阻塞同快照并置 failed
               lastSnapshotRef.current = null;
               hasDraftOnServerRef.current = true;
               blockedSnapshotRef.current = outcome.blockSnapshot;
               blockedReasonRef.current = 'stale';
-              pendingWatermarkFloorRef.current = Math.max(
-                pendingWatermarkFloorRef.current,
-                outcome.watermarkFloor,
-              );
+              if (outcome.serverRevision !== null) {
+                pendingServerRevisionRef.current = outcome.serverRevision;
+              }
               setStatus('failed');
               return;
+            }
+            if (typeof res.revision === 'number') {
+              setKnownDraftRevision(cid!, res.revision);
+              clearAdoptedDraftRevision(cid!);
             }
             lastSnapshotRef.current = outcome.lastSnapshot;
             hasDraftOnServerRef.current = true;
