@@ -73,9 +73,11 @@ powershell -File scripts/deploy.ps1        # 主 PowerShell 跑（不能在 hook
 | **CLAUDE.md（本文件）** | Claude / Codex | 项目约定 + 红线 + 命令速查 |
 | [docs/规划/多人协作-方案.md](docs/规划/多人协作-方案.md) | 阶段决策 | 多人协作主方案（阶段 0-6 实施计划） |
 | [docs/规划/游客草稿能力/方案.md](docs/规划/游客草稿能力/方案.md) | 阶段决策 | 游客草稿能力方案 v0.1（已立项 / 待排期，嵌套式归档首例） |
-| [泳道与系统现状标注](docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md) | 阶段决策 | v0.4 加 12-21 导入字段保留约定。见[任务记录](docs/规划/泳道与系统现状标注/任务_泳道与系统现状标注_20261218.md)和[审查档案](docs/规划/泳道与系统现状标注/codex审查/)。 |
+| [泳道与系统现状标注](docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md) | 阶段决策 | v0.4 加 12-21 导入字段保留约定（已随 v1.21.0 上线）。见[任务记录](docs/规划/泳道与系统现状标注/任务_泳道与系统现状标注_20261218.md)和[审查档案](docs/规划/泳道与系统现状标注/codex审查/)。 |
+| [整页 UI 重构](docs/规划/整页UI重构/方案_20261222_v0.3.md) | 阶段决策 | 方案 v0.3（已合并原详情面板视觉重构，随 v1.21.0 上线）。见[任务记录](docs/规划/整页UI重构/任务_整页UI重构_20261222.md)和[审查档案](docs/规划/整页UI重构/codex审查/)。 |
 | [docs/规划/技术债务登记.md](docs/规划/技术债务登记.md) | 债务台账 | 主动归档 / 已偿还 / 未结项 |
 | [docs/规划/codex审查记录/阶段X/PXX/](docs/规划/codex审查记录/) | 历史归档 | 每阶段 codex 审查链 + 99-收尾（2026-05-13 起新功能改用嵌套式归档，详见该目录 README） |
+| [.agents/skills/deploy/SKILL.md](.agents/skills/deploy/SKILL.md) | 跨 AI | 跨 AI `/deploy` 流程定义（2026-12-22 适配版，原 `.claude/skills/deploy/SKILL.md` 留档溯源） |
 | [.claude/skills/deploy/SKILL.md](.claude/skills/deploy/SKILL.md) | Claude | /deploy 流程定义 |
 | [.claude/skills/neat-freak/SKILL.md](.claude/skills/neat-freak/SKILL.md) | Claude | /neat 文档同步 + 阶段发版 |
 | [.claude/skills/codex-cli-bridge/SKILL.md](C:\Users\FY\.claude\skills\codex-cli-bridge\SKILL.md) | Claude | codex 调用桥（user 级） |
@@ -84,12 +86,11 @@ powershell -File scripts/deploy.ps1        # 主 PowerShell 跑（不能在 hook
 
 ## 当前阶段
 
-**v1.21.0 泳道与系统现状标注，2026-12-21 本地候选。** 分支 `feat/lane-system-status`。执行停在部署前，合入、推送、部署和画布导入均未自动授权。审查记录及实际停点以任务 §7 和 §11 为准。
+**v1.21.0 已上线生产（2026-12-22，`5f03d8a`）：泳道与系统现状标注 + 整页 UI 重构合并发布。** 三端 `main`（本地 / `origin` / `server`）均已对齐 `5f03d8a`，并经 `scripts/deploy.ps1` 部署至内网 `172.16.0.138:3001`（`/api/health` 返回 `version=1.21.0`、`dbWritable=True`）。
 
-- 竖向泳道只从标题拖动，归属按绝对中心实时计算。原图附加字段只保留，不在面板中编辑。子流程与其连线完整加载。
-- 系统现状有三种值，缺键是未标注。样式按状态显示，清除后恢复原色。图例不进 PNG。
-- 本机浏览器回归用 `python -B -X utf8 tmp-test/lanes-20261221/run.py`。使用临时数据与无头浏览器。外审按当前用户授权，2026-12-21 这一段使用 Claude 和 Gemini 双审。
-- 部署须另获用户放行。前后端需要同时更新，先提醒团队保存、关掉旧页面，完成后重新打开，避免旧客户端抹掉新增字段。
+- **泳道与系统现状标注**（[方案 v0.4](docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md)）：竖向泳道只从标题拖动，归属按绝对中心实时计算；原图附加字段只保留不在面板中编辑；系统现状支持「系统里有 / 系统没有 / 只有痕迹」三态（缺键即未标注），清除恢复原色，图例不进 PNG。本机回归用 `python -B -X utf8 tmp-test/lanes-20261221/run.py`。
+- **整页 UI 重构**（[方案 v0.3](docs/规划/整页UI重构/方案_20261222_v0.3.md)，已按 D3 合并原详情面板视觉重构）：全站亮洁 Design Tokens（Teal `#0f7f8d` 唯一强调色）、单层 52px 顶栏（`HeaderSlotContext` + click 触发示例页搜索）、全宽 38px 底部 Sheet 栏含统计、悬浮左侧 Dock（只读全隐）、`minZoom=0.2` 与泳道高清 PNG 解耦、右下堆叠 MiniMap + 系统现状图例、`Ctrl+F` 节点快速搜索（含面板居中补偿）、右侧 360px 卡片化详情面板（5 类选中态，按 D1=A 只迁真实持久化字段）、5 个工作台弹窗浅色统一与焦点栈。本机回归用 `python -B -X utf8 tmp-test/ui-redesign-e2e/run.py`（812/812 单测、三端 `tsc` 0 错、Playwright T1–T8 全绿）。
+- **上线后收尾（2026-12-27 段 3）**：同步回写项目状态文档与待办清单，并将 [docs/使用手册.md](docs/使用手册.md) 与 `docs/imgs/使用手册/` 配套截图全面适配至 v1.21.0 新版亮洁工作台（`public/manual.html` 与 `public/manual-imgs/` 随手册编译同步，改动需经 `vite build` 部署生效）。
 
 ### 过往版本记录
 

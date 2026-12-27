@@ -97,7 +97,7 @@
 <h1>业务全景图 使用手册</h1>
 <blockquote>
 <p><strong>受众</strong>：业务部门关键角色 / 产品岗 / 普通用户
-<strong>版本</strong>：v1.21.0（2026-12-21）
+<strong>版本</strong>：v1.21.0（2026-12-27 适配新版亮洁工作台 UI）
 <strong>访问地址</strong>：<code>http://172.16.0.138:3001</code>（公司内网）</p>
 </blockquote>
 <hr>
@@ -155,7 +155,7 @@
 <td><strong>私有画布</strong>（private）</td>
 <td>作者 + admin</td>
 <td>作者 + admin</td>
-<td>你点&quot;另存为新画布&quot;创建出来的</td>
+<td>你点&quot;另存到服务器&quot;创建出来的</td>
 </tr>
 <tr>
 <td><strong>公共画布</strong>（public）</td>
@@ -278,19 +278,32 @@
 <li>登录后看到的首屏：</li>
 </ol>
 <p><img src="manual-imgs/01-login.png" alt="登录页"></p>
-<p><strong>首次登录</strong>：你看到的可能是空白本地草稿 + 一个引导卡片&quot;在右上角’另存为新画布’把当前草稿保存到服务器&quot;——这是正常的，你还没有自己的画布。继续看 §1.4。</p>
+<p><strong>首次登录</strong>：你看到的可能是空白本地草稿 + 一个浅色引导卡片&quot;在右上角点击 <strong>另存到服务器</strong> 把当前草稿保存到服务端&quot;——这是正常的，你还没有自己的画布。继续看 §1.4。</p>
 <h3>1.3 界面认识</h3>
 <p><img src="manual-imgs/02-interface-overview.png" alt="界面区域标注"></p>
-<p>界面分三个常驻区域 + 一个抽屉式面板：</p>
+<p>新版亮洁工作台分为五个区域：</p>
 <ul>
-<li><strong>① 顶栏</strong>：菜单导航（流程图 / 管理后台 / 系统示例页面）+ 当前画布切换器 + 节点/连接数指标 + 保存按钮 + 当前用户名</li>
-<li><strong>② 左侧功能面板</strong>：导入 / 撤销 重做 删除 / 节点工具箱（流程节点 / 判断节点 / 审批节点 / 起止节点）/ 创建分组</li>
-<li><strong>③ 中央画布</strong>：你画图的主区域</li>
-<li><strong>④ 右侧详情面板（抽屉式）</strong>：单击节点后从右侧滑入——显示节点的详情 / 批注；再次单击同一节点关闭</li>
+<li><strong>① 单层紧凑顶栏（52px）</strong>：
+<ul>
+<li><strong>左段</strong>：应用标题「业务全景图」+ 导航（流程图 / 管理后台[仅 admin 可见] / 使用手册 / 点击展开可搜索的「示例页 ▾」）</li>
+<li><strong>中段</strong>：一体化<strong>画布切换器</strong>（显示当前画布名，点击展开切换画布或回到本地草稿）</li>
+<li><strong>右段</strong>：在线协作者角标 + 保存状态与【保存】/【另存到服务器】/【📋 复制为私人】/【导出 ▾】+ 账户菜单（点击可修改昵称或退出登录）</li>
+</ul>
+</li>
+<li><strong>② 左侧悬浮工具栏（Dock）</strong>：悬浮在画布左上角，默认收起为 50px 图标条（悬停显示按钮说明），点顶部 <code>▶</code> 可展开带文字标签（分组：<strong>添加</strong> 6 项：流程节点 / 判断节点 / 审批节点 / 起止节点 / 文本框 / 添加泳道；<strong>编排</strong> 5 项：创建分组 / 自动布局 / 撤销 / 重做 / 删除；<strong>文件</strong>：导入 JSON）。<strong>只读模式下整条自动隐藏</strong>，把空间全部留给画布。</li>
+<li><strong>③ 中央画布与角部浮层</strong>：你画图和浏览的主区域，附带三组轻量浮层（均不进入 PNG 导出）：
+<ul>
+<li><strong>左下角视图控制条</strong>：缩小（<code>−</code>）/ 缩放百分比（点击一键重置为 100%，支持最低缩放到 <strong>20%</strong> 查看全景）/ 放大（<code>+</code>）/ 自适应全景 / 节点搜索（<code>Ctrl+F</code>）/ 显示或隐藏小地图</li>
+<li><strong>右下角小地图（MiniMap）与系统现状图例</strong>：支持拖动视口与滚轮缩放快速定位；右侧详情面板打开时自动向左避让</li>
+<li><strong>顶部居中浮层</strong>：多选节点时出现<strong>多选对齐浮条</strong>；按 <code>Ctrl+F</code> 打开<strong>节点快速搜索浮窗</strong></li>
+</ul>
+</li>
+<li><strong>④ 右侧详情面板（360px 卡片化抽屉）</strong>：单击节点 / 连线 / 分组 / 文本框 / 泳道后从右侧滑入；顶部提供「定位到当前节点」按钮与关闭按钮 <code>×</code>。普通节点与分组顶部提供「详情 / 批注」两个胶囊 Tab（详情下含属性 / 外观 / 数据等卡片分组；文本框和泳道不显示批注 Tab）。</li>
+<li><strong>⑤ 底部 Sheet 标签栏（38px 全宽底栏）</strong>：左侧为工作表（Sheet）标签与 <code>+</code> 新建按钮（只读隐藏，支持双击改名和右键菜单：复制画布 / 重命名 / 删除画布）；<strong>右侧显示画布统计（画布数 · 节点数 · 连线数）</strong>。</li>
 </ul>
 <blockquote>
-<p>此外，画布<strong>底部</strong>有 Sheet 标签栏（一个画布可有多个工作表，类似 Excel 的 sheet 切换）。<strong>在公共画布底部加新 sheet 分页 = 加在同一个公共画布里 = 对所有人可见</strong>（不是新建私有画布，详见 §3.6 场景 G）。</p>
-<p><strong>怎么打开右侧详情面板？</strong> 单击任何画布上的节点（流程节点 / 判断节点 / 审批节点 等），抽屉自动滑入。再次单击同一节点关闭。</p>
+<p><strong>重要提醒</strong>：<strong>在公共画布底部点 <code>+</code> 加新 sheet 分页 = 加在同一个公共画布里 = 对所有人可见</strong>（不是新建私有画布，详见 §3.6 场景 G）。</p>
+<p><strong>怎么打开 / 关闭右侧详情面板？</strong> 单击画布上任意节点、连线、分组、文本框或泳道即可滑入面板；点击面板右上角 <code>×</code> 或点击画布空白处关闭。</p>
 </blockquote>
 <h3>1.4 第一次使用——按角色选路径</h3>
 <table>
@@ -303,15 +316,15 @@
 <tbody>
 <tr>
 <td><strong>产品 / 业务部门，刚拿到账号</strong></td>
-<td>路径 A：先点顶栏画布切换器看看团队有哪些公共画布 → 浏览熟悉工具，可以试着加批注或加节点参与协作</td>
+<td>路径 A：先点顶栏中段的画布切换器看看团队有哪些公共画布 → 浏览熟悉工具，可以试着加批注或加节点参与协作</td>
 </tr>
 <tr>
 <td><strong>要画自己的流程图（不发给团队）</strong></td>
-<td>路径 B：直接在空白草稿上画 → 画完点&quot;另存为新画布&quot;变成你的私有画布</td>
+<td>路径 B：直接在空白草稿上画 → 画完点顶栏右上角【另存到服务器】变成你的私有画布</td>
 </tr>
 <tr>
 <td><strong>Admin 想发布给团队看</strong></td>
-<td>先按路径 B 画，再去 admin 后台&quot;发布&quot;成公共画布</td>
+<td>先按路径 B 画，再去顶部「管理后台」把画布&quot;发布&quot;成公共画布</td>
 </tr>
 </tbody>
 </table>
@@ -320,43 +333,54 @@
 </blockquote>
 <h4>路径 A：浏览（或参与编辑）公共画布</h4>
 <ol>
-<li>顶栏点画布切换器（默认显示当前画布名）</li>
-<li>下拉里能看到分组：<strong>我的画布</strong>（私有）/ <strong>公共画布</strong></li>
-<li>点任意一个公共画布 → 进入画布</li>
+<li>点击顶栏中段的画布切换器（默认显示当前画布名，如「📁 本地草稿」）</li>
+<li>下拉菜单顶部是「📝 本地草稿」，下方列出你可见的全部画布（按图标和前缀区分公共 / 个人 / 他人画布，并显示当前在线人数 <code>👥N</code>）</li>
+<li>点任意一个公共画布 → 进入画布（首次进入会弹出公共画布编辑提醒，详见 §3.6 场景 A）</li>
 <li>你能加节点、加批注、改自己加的节点；改别人加的会被服务端拒（详见 §0.3）</li>
 </ol>
 <p><img src="manual-imgs/14-canvas-switcher.png" alt="画布切换器"></p>
 <h4>路径 B：从空白开始画自己的</h4>
 <ol>
-<li>看到的就是空白本地草稿（顶栏画布名是&quot;本地草稿&quot;）</li>
+<li>看到的就是空白本地草稿（顶栏画布切换器显示「📁 本地草稿」，画布中央有浅色引导卡片）</li>
 </ol>
 <p><img src="manual-imgs/03-empty-guide.png" alt="空状态引导"></p>
 <ol start="2">
-<li>直接拖个节点开始画（详见 §2）</li>
-<li>画到差不多了 → 点顶栏 <strong>另存为新画布</strong> → 输入名字 → 保存</li>
+<li>点击左侧悬浮工具栏的节点图标开始画（详见 §2）</li>
+<li>画到差不多了 → 点顶栏右上角 <strong>另存到服务器</strong> → 输入名字 → 确认保存</li>
 <li>顶栏画布名变成你刚起的名字 → 这就是你的私有画布</li>
 </ol>
 <blockquote>
-<p><strong>画到一半要走？</strong> 不用担心。改了 30 秒就会自动存草稿。下次进来会问你恢复不恢复。</p>
+<p><strong>画到一半要走？</strong> 不用担心。已挂接服务器的画布在改动 30 秒后会自动存草稿，下次进来会问你恢复不恢复。</p>
+</blockquote>
+<h3>1.5 画布导航、快捷查找与小地图</h3>
+<p>面对多泳道、几十个节点的大型流程图时，可以用下面三组工具快速浏览和定位：</p>
+<ul>
+<li><strong>全景缩放（20%–200%）</strong>：滚轮缩放，或点左下角视图控制条的 <code>−</code> / <code>+</code>；点击中间的百分比读数可一键重置为 <strong>100%</strong>；点自适应按钮可一屏收全整张画布。</li>
+<li><strong>小地图（MiniMap）</strong>：默认显示在画布右下角，拖动小地图中的视口框即可快速平移；点左下角最右侧的小地图开关按钮可随时隐藏或重新打开。</li>
+<li><strong>节点快速搜索（<code>Ctrl+F</code>）</strong>：按 <code>Ctrl+F</code>（Mac <code>Cmd+F</code>）或点左下角搜索放大镜图标，输入节点名称、类型或描述关键词即可实时过滤；用方向键 <code>↑</code>/<code>↓</code> 切换结果、按 <code>Enter</code> 或点击条目自动居中聚焦并选中该节点（右侧详情面板打开时会自动避让居中），按 <code>Esc</code> 关闭浮窗。</li>
+</ul>
+<p><img src="manual-imgs/15-quick-search-minimap.png" alt="节点快速搜索与视图控制条、小地图"></p>
+<blockquote>
+<p><strong>小贴士</strong>：点击顶栏右侧的<strong>账户头像/昵称</strong>可以随时自助「修改昵称」（让协作角标、批注与创建者显示你的真实姓名）或退出登录；点击顶栏左侧「示例页 ▾」可按关键词搜索并新窗口打开系统参考页面。</p>
 </blockquote>
 <hr>
 <h2>二、核心功能</h2>
 <h3>2.1 画节点</h3>
-<p><strong>添加节点</strong>：左侧功能面板&quot;节点&quot;分类下，<strong>点击</strong>对应按钮（流程节点 / 判断节点 / 审批节点 / 起止节点 四类）→ 节点出现在画布中央，再拖到目标位置即可。</p>
-<p>说明文字用【文本框】添加。选中文本框可以设置字体、字号和颜色。刷新后会保留这些设置。旧图中已经丢失的格式需要手动重新设置。</p>
+<p><strong>添加节点</strong>：在左侧悬浮工具栏（默认收起为图标条，点顶部 <code>▶</code> 可展开文字）的「添加」分组中，<strong>点击</strong>对应按钮（流程节点 / 判断节点 / 审批节点 / 起止节点 四类）→ 节点出现在画布可视区，再拖到目标位置即可。</p>
+<p>说明文字用【文本框】添加。选中文本框可以设置文字内容、字体、字号和颜色。刷新后会保留这些设置。旧图中已经丢失的格式需要手动重新设置。</p>
 <p>如果想按客户、商机或部门分列，先看 第 2.8 节“用泳道划分流程”。</p>
-<p><strong>打开节点详情</strong>：<strong>单击节点</strong> → 右侧抽屉滑入（详情 / 批注两个 Tab）。</p>
+<p><strong>打开节点详情</strong>：<strong>单击节点</strong> → 右侧 360px 卡片化详情面板滑入（顶部有「详情 / 批注」两个胶囊 Tab；「详情」下分「属性 / 外观 / 数据」子标签，面板右上角可一键定位回当前节点）。</p>
 <p><img src="manual-imgs/04-add-node.png" alt="添加节点 + 详情面板"></p>
 <p><strong>改节点名（两种方式）</strong>：</p>
 <ul>
 <li><strong>快速改</strong>：<strong>双击</strong>节点 → 节点上直接进入文字编辑（按 Enter 或点别处确认）</li>
-<li><strong>改详细信息</strong>：<strong>单击</strong>节点 → 右侧抽屉打开 → 在&quot;详情&quot;Tab 改&quot;名称 / 描述 / 关联节点&quot;</li>
+<li><strong>改详细信息</strong>：<strong>单击</strong>节点 → 右侧详情面板打开 → 在「详情 → 属性」的「基础属性 / 关联节点」卡片修改名称、描述、系统现状与关联节点</li>
 </ul>
-<p><strong>移动节点</strong>：拖动即可。</p>
+<p><strong>移动与多选对齐</strong>：拖动节点即可移动；按住 <code>Ctrl</code> 多选或 <code>Shift</code> 框选多个可编辑节点时，画布顶部中央会自动出现<strong>对齐浮条</strong>（左对齐 / 居中 / 右对齐 / 顶对齐 / 垂直居中 / 底对齐 / 水平等距 / 垂直等距）。</p>
 <p><strong>复制 / 粘贴节点</strong>：<code>Ctrl+C</code> → <code>Ctrl+V</code>。注意：<strong>粘贴出来的节点是新 ID</strong>，跟原节点是不同的两个节点。</p>
-<p><strong>删除节点</strong>：选中 → 按 <code>Backspace</code> 键。</p>
+<p><strong>删除节点</strong>：选中 → 按 <code>Backspace</code> 或 <code>Delete</code> 键（也可点左侧悬浮工具栏的「删除」按钮）。</p>
 <blockquote>
-<p><strong>注意</strong>：单击和双击是不同操作——单击开抽屉，双击进入节点名编辑。点错了按 Esc 取消。</p>
+<p><strong>注意</strong>：单击和双击是不同操作——单击打开右侧详情面板，双击进入节点名编辑。点错了按 <code>Esc</code> 取消。</p>
 </blockquote>
 <h3>2.2 连边</h3>
 <p><strong>连两个节点</strong>：</p>
@@ -371,8 +395,8 @@
 <p>分组用来把&quot;逻辑相关&quot;的节点框在一起，比如&quot;采购流程&quot;、“审批流程”。</p>
 <p><strong>新建分组</strong>：</p>
 <ol>
-<li>选中多个节点（按住 Shift 点 / 或框选）</li>
-<li>按 <code>Ctrl+G</code>（或左侧面板【创建分组】按钮）</li>
+<li>选中多个节点（按住 <code>Ctrl</code> 多选 / 按住 <code>Shift</code> 框选）</li>
+<li>按 <code>Ctrl+G</code>（或点左侧悬浮工具栏【创建分组】按钮）</li>
 <li>给分组起个名字</li>
 </ol>
 <blockquote>
@@ -405,13 +429,13 @@
 <h3>2.5 保存</h3>
 <p><strong>数据流转</strong>（从你画到别人看见）：</p>
 <ol>
-<li>你画一笔 → 浏览器内存里改 → 顶栏显示 <strong>● 未保存</strong></li>
-<li>30 秒后，自动存为&quot;草稿&quot;（仅你能看，不写主版本）→ 顶栏显示 <strong>草稿已保存 14:23</strong></li>
+<li>你画一笔 → 浏览器内存里改 → 顶栏右侧显示 <strong>● 未保存</strong></li>
+<li>30 秒后，自动存为&quot;草稿&quot;（仅你能看，不写主版本）→ 顶栏右侧显示 <strong>草稿已保存 14:23</strong></li>
 <li>你点 <strong>保存</strong> 按钮 → 写入&quot;主版本&quot;→ 别人刷新就能看到（仅他有权限的画布上）</li>
 <li>下次打开同一画布 → 如果还有未提交的草稿，弹出&quot;草稿恢复&quot;对话框（详见 §3.4）</li>
 </ol>
-<p>画布工具栏右上角的保存按钮，会根据状态自动变化：</p>
-<p><img src="manual-imgs/08-save-states.png" alt="画布工具栏（含保存按钮）"></p>
+<p>顶栏右侧的保存状态与操作区，会根据当前画布状态自动变化：</p>
+<p><img src="manual-imgs/08-save-states.png" alt="顶栏右侧保存状态与导出菜单"></p>
 <p>可能的状态文案（按情况显示其中一种）：</p>
 <table>
 <thead>
@@ -423,14 +447,19 @@
 </thead>
 <tbody>
 <tr>
-<td><strong>✓ 已保存（刚刚 / N 秒前）</strong></td>
+<td><strong>● 已保存（刚刚 / N 秒前）</strong>（绿点）</td>
 <td>已经存到主版本，别人能看到</td>
 <td>不用管</td>
 </tr>
 <tr>
-<td><strong>● 未保存</strong></td>
+<td><strong>● 未保存</strong> + 【保存】按钮</td>
 <td>你改了但还没保存到主版本</td>
 <td>想让别人看到你的改动？点【保存】按钮</td>
+</tr>
+<tr>
+<td><strong>● 未保存到服务器</strong> + 【另存到服务器】</td>
+<td>当前是本地草稿，尚未在服务器建档</td>
+<td>画完后点【另存到服务器】命名建档</td>
 </tr>
 <tr>
 <td><strong>保存中…</strong></td>
@@ -445,7 +474,7 @@
 </tbody>
 </table>
 <blockquote>
-<p>上图展示的是&quot;未保存&quot;态——能看到红点 + 文字&quot;未保存&quot; + 蓝色【保存】按钮。点保存后会变成&quot;已保存（刚刚）&quot;+ 绿色对勾。</p>
+<p>上图展示的是画布存在未保存改动时的状态——顶栏右侧可以看到「未保存」提示、青绿色【保存】主按钮以及【导出 ▾】下拉入口。点击保存后会切换为绿色圆点「已保存（刚刚）」。</p>
 </blockquote>
 <p><strong>几个重要说明</strong>：</p>
 <ul>
@@ -453,7 +482,7 @@
 <li>点保存 = 把你的改动写到&quot;主版本&quot;（别人能看到）</li>
 <li>不点保存 = 你的改动只在草稿里（别人看不到）</li>
 </ul>
-<h4>另存为新画布 vs 保存的区别</h4>
+<h4>另存到服务器 vs 保存的区别</h4>
 <table>
 <thead>
 <tr>
@@ -467,24 +496,24 @@
 <td>把改动写入当前画布的主版本</td>
 </tr>
 <tr>
-<td><strong>另存为新画布</strong></td>
-<td>创建一个<strong>新的</strong>画布，当前内容作为新画布的初始版本（不影响原画布）</td>
+<td><strong>另存到服务器</strong>（本地草稿）</td>
+<td>创建一个<strong>新的</strong>服务端私有画布，把当前本地草稿存为初始版本</td>
 </tr>
 </tbody>
 </table>
 <blockquote>
-<p><strong>新用户第一次画完一定要点&quot;另存为新画布&quot;</strong>——否则你画的东西只在本地草稿里，换台电脑或清浏览器缓存就丢了。</p>
+<p><strong>新用户第一次画完一定要点【另存到服务器】</strong>——否则你画的东西只在本地草稿里，换台电脑或清浏览器缓存就丢了。</p>
 </blockquote>
 <h3>2.6 导出 / 导入</h3>
-<p><strong>导出</strong>：</p>
+<p><strong>导出</strong>（位于顶栏右侧【导出 ▾】下拉菜单，只读模式下直接显示单按钮【📷 导出 PNG】）：</p>
 <ul>
-<li><strong>导出 PNG 图片</strong> 会保留泳道分区和节点配色。右下角的图例不随图片导出。如需说明颜色含义，可在画布中添加文本框。</li>
-<li><strong>导出当前内存版本</strong>：把你现在屏幕上看到的画布（含未保存改动）下载为 JSON</li>
-<li><strong>导出服务端版本</strong>：从服务器拿主版本下载为 JSON（忽略你的未保存改动）</li>
+<li><strong>📷 导出 PNG 图片</strong>：会保留泳道分区和节点配色（即使画布处于 20% 缩略视图也能自动按清晰比例导出）。悬浮工具栏、左下控制条、右下小地图与系统现状图例均<strong>不随图片导出</strong>。如需说明颜色含义，可在画布中添加文本框。</li>
+<li><strong>📋 导出 JSON</strong>（已挂接画布）：从服务器下载当前画布的主版本 JSON 副本。</li>
+<li><strong>导出本地副本 ▾ → 📋 导出本地 JSON</strong>（本地草稿或发生冲突时显示）：把你现在屏幕上看到的内存版本（含未保存改动）下载为 JSON 备份。</li>
 </ul>
-<p><strong>导入</strong>：从本地 JSON 文件还原成画布——常用于<strong>从备份恢复</strong>或<strong>跨环境迁移</strong>。</p>
+<p><strong>导入</strong>：点左侧悬浮工具栏底部的【导入 JSON】按钮，从本地 JSON 文件还原并创建为一份新的私有画布——常用于<strong>从备份恢复</strong>或<strong>跨环境迁移</strong>。</p>
 <blockquote>
-<p><strong>小贴士</strong>：真冲突无法解决时（详见 §3.5.3），可以先&quot;导出当前内存版本&quot;作为备份，再做后续操作。</p>
+<p><strong>小贴士</strong>：真冲突无法解决时（详见 §3.5.3），可以先点【导出本地副本 ▾ → 导出本地 JSON】作为备份，再做后续操作。</p>
 </blockquote>
 <h3>2.7 废弃节点 vs 删除</h3>
 <p>某个流程或节点不再使用了，但又想保留历史痕迹？用&quot;标记废弃&quot;。</p>
@@ -508,22 +537,22 @@
 </table>
 <p><strong>怎么标记废弃</strong>：</p>
 <ol>
-<li>选中节点 → 右侧详情面板</li>
-<li>找到&quot;标记废弃&quot;开关 → 打开</li>
-<li>节点变半透明 + 角标显示</li>
+<li>单击节点 → 右侧详情面板滑入，停留在「详情 → 属性」</li>
+<li>向下找到「废弃管理」卡片 → 点击【标记为已废弃】按钮</li>
+<li>在弹出的确认框中点击【标记废弃】（此操作单向不可逆，如需恢复需联系管理员）</li>
 </ol>
 <h3>2.8 用泳道划分流程</h3>
 <p>以客户、商机和合同三列为例。</p>
 <ol>
-<li>在左侧【节点】中连续点三次【添加泳道】。第一列从可见区域左上方开始，后两列会紧贴右侧，与前一列等高。</li>
-<li>双击每列顶部的标题，依次输入名称。按 Enter 确认，按 Esc 取消。单击标题还可以在右侧修改名称和底色。</li>
-<li>把流程节点拖到对应列。单击节点，在右侧查看【所属泳道】。节点中心在哪一列，就算在哪一列。中心落在分隔线上时归右列。重叠时优先归较小的泳道。</li>
+<li>在左侧悬浮工具栏「添加」中连续点三次【添加泳道】。第一列从可见区域左上方开始，后两列会紧贴右侧，与前一列等高。</li>
+<li>双击每列顶部的标题，依次输入名称。按 Enter 确认，按 Esc 取消。单击标题还可以在右侧「泳道属性」面板修改名称和底色。</li>
+<li>把流程节点拖到对应列。单击节点，在右侧详情面板顶部查看【所属泳道】。节点中心在哪一列，就算在哪一列。中心落在分隔线上时归右列。重叠时优先归较小的泳道。</li>
 <li>拖动标题移动泳道，选中标题后拖动边角调整大小。<strong>移动泳道时，原来的节点和连线留在原处</strong>，所属泳道会重新计算。拖动泳道内的空白处可以平移视图。</li>
 </ol>
 <p>按住 Shift 框选不会选中泳道。要复制或删除泳道，请先点它的标题。没有编辑权限时仍可查看。</p>
 <p>【自动布局】会重新摆放流程节点，泳道位置保持不变。布局后请检查节点的所属泳道，必要时用 Ctrl+Z 撤销。</p>
 <h3>2.9 标注系统现状</h3>
-<p>单击流程、判断、审批或已有的子流程节点，在右侧【属性】里选择系统现状。</p>
+<p>单击流程、判断、审批或已有的子流程节点，在右侧「详情 → 属性 → 基础属性」卡片里选择【系统现状】。</p>
 <table>
 <thead>
 <tr>
@@ -555,7 +584,8 @@
 </tr>
 </tbody>
 </table>
-<p>第一次标注后，右下角会显示当前页签的四项数量。折叠分组里的业务节点也参与统计。已废弃节点、起止节点、文本框、分组和泳道不计入。清除最后一项有效标注后，图例会自动消失。</p>
+<p>第一次标注后，右下角（小地图上方）会显示当前页签的四项统计图例。折叠分组里的业务节点也参与统计。已废弃节点、起止节点、文本框、分组和泳道不计入。清除最后一项有效标注后，图例会自动消失。</p>
+<p><img src="manual-imgs/16-lanes-system-status.png" alt="泳道分区、系统现状标注与右下堆叠图例及小地图"></p>
 <hr>
 <h2>三、多人协作</h2>
 <blockquote>
@@ -574,11 +604,11 @@
 </blockquote>
 <p><strong>想画基于公共画布的私人版本？</strong> 进入公共画布会弹警告，点【📋 复制为我的私人画布】或顶栏【📋 复制为私人】按钮即可，详见 §3.6 场景 B。</p>
 <h3>3.2 在线状态：谁也在编辑</h3>
-<p>画布工具栏会显示一个 <strong>👥 X 人在编辑</strong> 角标，告诉你谁也打开了这个画布。</p>
-<p><img src="manual-imgs/09-other-editors.png" alt="画布工具栏（在线编辑者角标显示在工具栏区域）"></p>
+<p>多人同时打开同一画布时，顶栏右侧（保存状态左侧）会显示 <strong>👥 昵称</strong> 角标，告诉你谁也在编辑这个画布。</p>
+<p><img src="manual-imgs/09-other-editors.png" alt="顶栏在线编辑者角标"></p>
 <ul>
 <li>0 人 → 不显示</li>
-<li>1-3 人 → 列出用户名</li>
+<li>1–3 人 → 列出各在线成员的昵称（未设昵称时显示用户名）</li>
 <li>&gt;3 人 → 前 3 个 + “+N”</li>
 <li>鼠标悬浮 → tooltip 显示完整列表 + 最近活跃时间（XX 秒前活跃）</li>
 </ul>
@@ -587,9 +617,6 @@
 <li>心跳每 30 秒上报一次，断网超过 60 秒会从列表里消失</li>
 <li>看到别人在线 ≠ 你不能保存——服务器会&quot;尽力合并&quot;（详见 §3.5）</li>
 </ul>
-<blockquote>
-<p><strong>注</strong>：上图中如果没看到&quot;👥 X 人在编辑&quot;，是因为截图时只有 1 个用户在编辑（角标 0 人不显示）。多人同时打开时会自动出现。</p>
-</blockquote>
 <h3>3.3 草稿自动保存</h3>
 <p>你改画布后，每 30 秒自动存草稿（不写主版本，只是你的临时存稿）。</p>
 <ul>
@@ -858,12 +885,12 @@
 <blockquote>
 <p>取消发布同款路径——【取消发布】按钮把 public 退回 private（仅作者 + admin 可见）。</p>
 </blockquote>
-<h4>场景 G：我在公共画布底部点了【+ 画布】加新 sheet 分页，这个分页归谁？</h4>
+<h4>场景 G：我在公共画布底部点了 <code>+</code> 加新 sheet 分页，这个分页归谁？</h4>
 <p><strong>仍然归这张公共画布</strong>，对所有人可见。</p>
 <p><strong>关键概念区分</strong>：</p>
 <ul>
-<li><strong>顶栏【📁 切换画布】= 切 canvas</strong>（数据库里独立的一张图，有自己的 public/private 属性）</li>
-<li><strong>底部【+ 画布】= 加 sheet 分页</strong>（同一个 canvas 内的多个工作表 tab，类似 Excel 的多 sheet；<strong>共享 canvas 的可见性</strong>）</li>
+<li><strong>顶栏中段画布切换器 = 切 canvas</strong>（数据库里独立的一张图，有自己的 public/private 属性）</li>
+<li><strong>底部 Sheet 标签栏的 <code>+</code>（新建画布）= 加 sheet 分页</strong>（同一个 canvas 内的多个工作表 tab，类似 Excel 的多 sheet；<strong>共享 canvas 的可见性</strong>）</li>
 </ul>
 <p>所以在公共画布底部加的&quot;画布 2 / 画布 3…&quot;分页，跟你加节点 / 改字段一样，<strong>自动保存且对所有人可见</strong>。如果你想做&quot;个人草稿不让别人看见&quot;的实验，请走<strong>场景 B</strong>（顶栏【📋 复制为我的私人画布】先复制到自己空间，再在副本上随便加 sheet）。</p>
 <blockquote>
@@ -895,6 +922,10 @@
 <td>保存</td>
 </tr>
 <tr>
+<td><code>Ctrl+F</code></td>
+<td>打开画布节点快速搜索浮窗（<code>↑</code>/<code>↓</code> 切换，<code>Enter</code> 居中定位，<code>Esc</code> 关闭）</td>
+</tr>
+<tr>
 <td><code>Ctrl+C</code> / <code>Ctrl+V</code></td>
 <td>复制 / 粘贴节点</td>
 </tr>
@@ -907,12 +938,16 @@
 <td>创建分组（先选中多个你创建的节点）</td>
 </tr>
 <tr>
+<td><code>Ctrl+Shift+G</code></td>
+<td>解散分组保留子节点（仅 admin）</td>
+</tr>
+<tr>
 <td><code>Backspace</code> 或 <code>Delete</code></td>
 <td>删除选中的节点或连线。编辑文字时只删除文字</td>
 </tr>
 <tr>
 <td>鼠标滚轮</td>
-<td>缩放画布</td>
+<td>缩放画布（20%–200%）</td>
 </tr>
 <tr>
 <td>拖动空白处</td>
@@ -920,7 +955,7 @@
 </tr>
 <tr>
 <td><code>Ctrl</code> + 单击（Mac <code>Cmd</code> + 单击）</td>
-<td>多选节点</td>
+<td>多选节点（选中 ≥2 个可编辑节点出现顶部对齐浮条）</td>
 </tr>
 <tr>
 <td>按住 <code>Shift</code> + 左键拖动空白处</td>
@@ -992,7 +1027,7 @@
 <p>具体联系人请向你的项目负责人确认。</p>
 <hr>
 <blockquote>
-<p><strong>手册版本</strong>：v1.4（2026-12-21，对应应用版本 v1.21.0）</p>
+<p><strong>手册版本</strong>：v1.5（2026-12-27，对应应用版本 v1.21.0 新版亮洁工作台）</p>
 <p><strong>反馈</strong>：使用中遇到问题或文档错误，请联系项目管理员。</p>
 </blockquote>
 
