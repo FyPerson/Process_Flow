@@ -238,6 +238,8 @@ function DraftSandboxInner() {
     const contentKey = serializeDraftBusinessSnapshot(nodes, edges);
     if (contentKey === lastPersistedContentRef.current) {
       hasPendingSaveRef.current = false;
+      // 四审 Codex R5 + Claude R5：内容已回到最近成功落盘快照时同步清除当前改动的失败提示，避免与无拦截状态矛盾
+      setStorageError(null);
       return;
     }
     hasPendingSaveRef.current = true;

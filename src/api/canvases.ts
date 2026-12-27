@@ -294,19 +294,36 @@ export async function getDraft(canvasId: number): Promise<DraftPayload> {
 }
 
 /** 上传草稿；413 too large / 429 quota 通过 ApiError 抛出。
- *  keepalive=true 在 visibilitychange/pagehide 兜底场景下使用（判断点 5）。 */
+ *  keepalive=true 在 visibilitychange/pagehide 兜底场景下使用（判断点 5）。
+ *  四审 Codex R1：透传可选 clientSessionId/clientSeq 供服务端事务内拦截乱序旧写，并支持 signal 取消被取代的普通 tick。 */
 export async function putDraft(
   canvasId: number,
   data: string,
   baseVersion: number,
-  options?: { keepalive?: boolean },
-): Promise<{ ok: true; savedAt: number }> {
-  return apiFetch<{ ok: true; savedAt: number }>(
+  options?: {
+    keepalive?: boolean;
+    signal?: AbortSignal;
+    clientSessionId?: string;
+    clientSeq?: number;
+  },
+): Promise<{ ok: true; savedAt: number; staleIgnored?: boolean }> {
+  const payload: {
+    data: string;
+    baseVersion: number;
+    clientSessionId?: string;
+    clientSeq?: number;
+  } = { data, baseVersion };
+  if (options?.clientSessionId !== undefined && options?.clientSeq !== undefined) {
+    payload.clientSessionId = options.clientSessionId;
+    payload.clientSeq = options.clientSeq;
+  }
+  return apiFetch<{ ok: true; savedAt: number; staleIgnored?: boolean }>(
     `/api/canvases/${canvasId}/draft`,
     {
       method: 'PUT',
-      body: JSON.stringify({ data, baseVersion }),
+      body: JSON.stringify(payload),
       keepalive: options?.keepalive,
+      signal: options?.signal,
     },
   );
 }

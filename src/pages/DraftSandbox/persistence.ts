@@ -26,24 +26,60 @@ export interface DraftSandboxState {
   updatedAt: number;
 }
 
+function isValidDraftNode(item: unknown): item is Node<DraftNodeData> {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  const n = item as Record<string, unknown>;
+  if (typeof n.id !== 'string' || !n.id) return false;
+  const pos = n.position as Record<string, unknown> | null | undefined;
+  if (
+    !pos ||
+    typeof pos !== 'object' ||
+    typeof pos.x !== 'number' ||
+    !Number.isFinite(pos.x) ||
+    typeof pos.y !== 'number' ||
+    !Number.isFinite(pos.y)
+  ) {
+    return false;
+  }
+  if (!n.data || typeof n.data !== 'object' || Array.isArray(n.data)) return false;
+  return true;
+}
+
+function isValidDraftEdge(item: unknown): item is Edge {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  const e = item as Record<string, unknown>;
+  return (
+    typeof e.id === 'string' &&
+    e.id.length > 0 &&
+    typeof e.source === 'string' &&
+    e.source.length > 0 &&
+    typeof e.target === 'string' &&
+    e.target.length > 0
+  );
+}
+
 /**
  * 从 localStorage 读取草稿。失败 fallback null（caller 用空画布初始化）
- * 错误场景：(a) 无数据 (b) JSON.parse 失败 (c) version 不匹配 (d) localStorage 禁用
+ * 错误场景：(a) 无数据 (b) JSON.parse 失败 (c) version 不匹配 (d) localStorage 禁用 (e) 节点/边最小结构损坏（四审 Codex R6）
  */
 export function loadDraft(): DraftSandboxState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<DraftSandboxState>;
-    if (parsed.version !== STORAGE_VERSION) {
+    if (!parsed || typeof parsed !== 'object' || parsed.version !== STORAGE_VERSION) {
       console.warn(
-        `[draft-sandbox] localStorage version mismatch: expected ${STORAGE_VERSION}, got ${parsed.version}. Falling back to empty canvas.`,
+        `[draft-sandbox] localStorage version mismatch: expected ${STORAGE_VERSION}, got ${parsed?.version}. Falling back to empty canvas.`,
       );
       return null;
     }
-    // 最小 schema 校验：nodes / edges 必须是数组
+    // 最小 schema 校验：nodes / edges 必须是数组且元素满足最小结构，防止损坏数据在渲染阶段抛异常
     if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
       console.warn('[draft-sandbox] localStorage payload malformed (nodes/edges not array)');
+      return null;
+    }
+    if (!parsed.nodes.every(isValidDraftNode) || !parsed.edges.every(isValidDraftEdge)) {
+      console.warn('[draft-sandbox] localStorage payload malformed (invalid node/edge item)');
       return null;
     }
     return parsed as DraftSandboxState;
@@ -55,26 +91,30 @@ export function loadDraft(): DraftSandboxState | null {
 
 /**
  * 提取并序列化 DraftSandbox 的稳定业务快照（忽略 React Flow 的 selected / measured / dragging 等运行时 UI 字段）。
- * 三审 Codex R4 + Claude R2：用于区分真实内容改动与纯选中/测量，避免无编辑时在存储满状态下误弹拦截或无效写盘。
+ * 三审 Codex R4 + 四审 Codex R6：区分真实内容改动与纯选中/测量，并对异常节点/边元素做防御性过滤，永不在渲染期抛异常。
  */
 export function serializeDraftBusinessSnapshot(
   nodes: Node<DraftNodeData>[],
   edges: Edge[],
 ): string {
-  const cleanNodes = nodes.map((n) => ({
-    id: n.id,
-    type: n.type ?? 'step',
-    position: { x: n.position.x, y: n.position.y },
-    data: n.data,
-  }));
-  const cleanEdges = edges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    sourceHandle: e.sourceHandle ?? null,
-    targetHandle: e.targetHandle ?? null,
-    label: e.label ?? null,
-  }));
+  const cleanNodes = (Array.isArray(nodes) ? nodes : [])
+    .filter(isValidDraftNode)
+    .map((n) => ({
+      id: n.id,
+      type: n.type ?? 'step',
+      position: { x: n.position.x, y: n.position.y },
+      data: n.data,
+    }));
+  const cleanEdges = (Array.isArray(edges) ? edges : [])
+    .filter(isValidDraftEdge)
+    .map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: e.sourceHandle ?? null,
+      targetHandle: e.targetHandle ?? null,
+      label: e.label ?? null,
+    }));
   return JSON.stringify({ nodes: cleanNodes, edges: cleanEdges });
 }
 

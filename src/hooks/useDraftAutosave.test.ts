@@ -22,7 +22,7 @@ import {
   type UnloadFlushInput,
 } from './useDraftAutosave';
 import { deepEqualStorageNodes } from './useMultiCanvas';
-import { serializeDraftBusinessSnapshot } from '../pages/DraftSandbox/persistence';
+import { loadDraft, serializeDraftBusinessSnapshot } from '../pages/DraftSandbox/persistence';
 import type { MultiCanvasProject } from '../types/flow';
 
 type FlowNode = MultiCanvasProject['sheets'][number]['nodes'][number];
@@ -313,6 +313,31 @@ describe('evaluateUnloadFlush (债务 #44 + 三审：无编辑不发草稿 + 细
     );
     assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":1}', consumeReset: false });
   });
+
+  it('15. unload A → tick B → 撤销 A 再离页（inflightUnloadKey=A, inflightWriteKey=B）→ 不按旧 A 去重，必须补发 A（四审 Codex R3）', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: '{"v":1}',
+        snapshot: '{"v":1}',
+        dirty: true,
+        inflightUnloadKey: '10:3:{"v":1}',
+        inflightWriteKey: '10:3:{"v":2}',
+      }),
+    );
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":1}', consumeReset: false });
+  });
+
+  it('16. 写入网络失败致基线失效（lastSnapshot=null, hasDraftOnServer=true）即使 !dirty 也必须补发同步（四审 Codex R2 + Claude R1）', () => {
+    const res = evaluateUnloadFlush(
+      mkUnloadInput({
+        lastSnapshot: null,
+        snapshot: '{"v":1}',
+        dirty: false,
+        hasDraftOnServer: true,
+      }),
+    );
+    assert.deepEqual(res, { action: 'flush', flushKey: '10:3:{"v":1}', consumeReset: false });
+  });
 });
 
 function mkTickInput(overrides: Partial<TickSyncInput> = {}): TickSyncInput {
@@ -448,9 +473,39 @@ describe('evaluateTickSync (三审 Codex R1–R3 + Claude R2–R5)', () => {
       { action: 'put', consumeReset: false },
     );
   });
+
+  it('9. unload A → tick B → 撤销 A（activeUnloadKey=A, inflightWriteKey=B）→ 禁止按旧 A 去重，必须 put A（四审 Codex R3）', () => {
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          dirty: true,
+          lastSnapshot: '{"v":1}',
+          snapshot: '{"v":1}',
+          activeUnloadKey: '10:3:{"v":1}',
+          inflightWriteKey: '10:3:{"v":2}',
+          currentFlushKey: '10:3:{"v":1}',
+        }),
+      ),
+      { action: 'put', consumeReset: false },
+    );
+  });
+
+  it('10. 前次写入失败后基线失效（lastSnapshot=null, hasDraftOnServer=true）→ 即使 !dirty 也必须补发 put（四审 Codex R2 + Claude R1）', () => {
+    assert.deepEqual(
+      evaluateTickSync(
+        mkTickInput({
+          dirty: false,
+          hasDraftOnServer: true,
+          lastSnapshot: null,
+          snapshot: '{"v":1}',
+        }),
+      ),
+      { action: 'put', consumeReset: false },
+    );
+  });
 });
 
-describe('serializeDraftBusinessSnapshot (三审 Codex R4 + Claude R2：过滤选中/测量等运行时字段)', () => {
+describe('serializeDraftBusinessSnapshot & loadDraft (三审 Codex R4 + 四审 Codex R6：过滤运行时字段 + 损坏数据容错)', () => {
   it('1. 仅 selected / dragging / measured 变化 → 业务快照不变，不误触发写盘与存储满拦截', () => {
     const baseNodes = [
       { id: 'n1', type: 'step', position: { x: 100, y: 200 }, data: { label: '步骤' } },
@@ -485,6 +540,49 @@ describe('serializeDraftBusinessSnapshot (三审 Codex R4 + Claude R2：过滤�
     const e1 = [{ id: 'e1', source: 'n1', target: 'n2', label: '是' }];
     const e2 = [{ id: 'e1', source: 'n1', target: 'n2', label: '否' }];
     assert.notEqual(serializeDraftBusinessSnapshot(a, e1), serializeDraftBusinessSnapshot(a, e2));
+  });
+
+  it('3. 损坏的 v1 草稿数据（含 null 节点 / 缺失 position / null 边）→ loadDraft 返回 null 降级，serialize 不抛异常（四审 Codex R6）', () => {
+    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+    const store = new Map<string, string>();
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    try {
+      store.set(
+        'business-flow:draft-sandbox:v1',
+        JSON.stringify({ version: 1, nodes: [null, { id: 'n1', data: { label: 'x' } }], edges: [], updatedAt: 1 }),
+      );
+      assert.equal(loadDraft(), null);
+
+      store.set(
+        'business-flow:draft-sandbox:v1',
+        JSON.stringify({
+          version: 1,
+          nodes: [{ id: 'n1', type: 'step', position: { x: 0, y: 0 }, data: { label: 'ok' } }],
+          edges: [null],
+          updatedAt: 1,
+        }),
+      );
+      assert.equal(loadDraft(), null);
+
+      // 直接喂入异常数组也不得在渲染期抛异常
+      assert.equal(
+        serializeDraftBusinessSnapshot(
+          [null as never, { id: 'n1', position: null, data: { label: 'bad' } } as never],
+          [null as never],
+        ),
+        JSON.stringify({ nodes: [], edges: [] }),
+      );
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      } else {
+        (globalThis as Record<string, unknown>).localStorage = prevStorage;
+      }
+    }
   });
 });
 

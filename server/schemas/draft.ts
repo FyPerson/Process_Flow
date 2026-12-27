@@ -13,7 +13,15 @@ export const PutDraftRequestSchema = z
   .object({
     data: z.string().min(1), // JSON 字符串，至少 1 字节
     baseVersion: z.number().int().nonnegative(),
+    // 四审 Codex R1：可选客户端会话标识与单调写序号（向后兼容旧调用方），
+    // 防止同画布并发 tick/unload 请求乱序到达服务端时旧写入覆盖新写入
+    clientSessionId: z.string().min(1).max(64).optional(),
+    clientSeq: z.number().int().positive().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) => (v.clientSessionId === undefined) === (v.clientSeq === undefined),
+    { message: 'clientSessionId and clientSeq must be provided together' },
+  );
 
 export type PutDraftRequest = z.infer<typeof PutDraftRequestSchema>;

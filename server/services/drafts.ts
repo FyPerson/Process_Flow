@@ -15,6 +15,24 @@ import { getDb } from '../db/index.ts';
 
 export const DRAFT_QUOTA_PER_USER = 200;
 export const DRAFT_DATA_MAX_BYTES = 2 * 1024 * 1024; // 2MB
+const MAX_CLIENT_SEQ_TRACKED_KEYS = 2000;
+
+// 四审 Codex R1：单实例内存高水位（key = userId:canvasId:clientSessionId → 最大已落库 clientSeq），
+// 在 SQLite 事务内原子拦截同会话乱序晚到的旧 PUT，避免旧写入覆盖较新草稿（零表结构迁移）
+const lastClientSeqByKey = new Map<string, number>();
+
+function rememberClientSeq(key: string, seq: number): void {
+  if (lastClientSeqByKey.has(key)) {
+    lastClientSeqByKey.delete(key);
+  }
+  lastClientSeqByKey.set(key, seq);
+  if (lastClientSeqByKey.size > MAX_CLIENT_SEQ_TRACKED_KEYS) {
+    const oldest = lastClientSeqByKey.keys().next().value;
+    if (oldest !== undefined) {
+      lastClientSeqByKey.delete(oldest);
+    }
+  }
+}
 
 export interface DraftRow {
   user_id: number;
@@ -30,6 +48,7 @@ export interface PutDraftResult {
   error?: 'draft_too_large' | 'draft_quota_exceeded';
   message?: string;
   savedAt?: number;
+  staleIgnored?: boolean;
 }
 
 /** 获取草稿（不存在返 null） */
@@ -60,6 +79,8 @@ export function putDraft(input: {
   canvasId: number;
   data: string;
   baseVersion: number;
+  clientSessionId?: string;
+  clientSeq?: number;
   now?: number;
 }): PutDraftResult {
   const dataBytes = Buffer.byteLength(input.data, 'utf-8');
@@ -74,13 +95,28 @@ export function putDraft(input: {
 
   const db = getDb();
   const now = input.now ?? Date.now();
+  const seqKey =
+    input.clientSessionId && input.clientSeq !== undefined
+      ? `${input.userId}:${input.canvasId}:${input.clientSessionId}`
+      : null;
 
-  // 单事务：配额查 + upsert
+  // 单事务：乱序序号守卫 + 配额查 + upsert
   // 仅在"新建草稿"时查配额；如果是覆盖现有草稿（同 user_id+canvas_id），不计入新增
   const tx = db.transaction(() => {
     const existing = db
-      .prepare(`SELECT 1 AS hit FROM drafts WHERE user_id=? AND canvas_id=?`)
-      .get(input.userId, input.canvasId) as { hit: number } | undefined;
+      .prepare(`SELECT saved_at FROM drafts WHERE user_id=? AND canvas_id=?`)
+      .get(input.userId, input.canvasId) as { saved_at: number } | undefined;
+
+    if (seqKey !== null && input.clientSeq !== undefined) {
+      const prevSeq = lastClientSeqByKey.get(seqKey) ?? 0;
+      if (input.clientSeq <= prevSeq) {
+        return {
+          ok: true as const,
+          savedAt: existing?.saved_at ?? now,
+          staleIgnored: true as const,
+        };
+      }
+    }
 
     if (!existing) {
       const cnt = db
@@ -100,7 +136,11 @@ export function putDraft(input: {
            saved_at=excluded.saved_at`,
     ).run(input.userId, input.canvasId, input.data, input.baseVersion, now);
 
-    return { ok: true as const, savedAt: now };
+    if (seqKey !== null && input.clientSeq !== undefined) {
+      rememberClientSeq(seqKey, input.clientSeq);
+    }
+
+    return { ok: true as const, savedAt: now, staleIgnored: false as const };
   });
 
   const result = tx();
@@ -115,7 +155,11 @@ export function putDraft(input: {
           : 'unknown error',
     };
   }
-  return { ok: true, savedAt: result.savedAt };
+  return {
+    ok: true,
+    savedAt: result.savedAt,
+    ...(result.staleIgnored ? { staleIgnored: true } : {}),
+  };
 }
 
 /** 删草稿（幂等，删不存在的返回 ok=true） */

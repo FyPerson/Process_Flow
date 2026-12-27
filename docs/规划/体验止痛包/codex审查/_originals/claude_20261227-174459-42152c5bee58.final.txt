@@ -1,0 +1,56 @@
+{
+  "verdict": "allow_with_conditions",
+  "summary": "静态复核未发现 critical / high 问题。三审 Codex R1–R5 与 Claude R1–R5 的主路径，在所附源码中均能看到对应实现：细粒度在途记录、冲突在途补发、按 seq 释放、业务快照过滤、beforeunload 提示。剩余 1 个 medium 和 4 个 low，集中在写入失败或结果未知后的基线处理、状态文案收敛，以及一处既有的 dirty 判定写法。在内网 ≤5 人并发、不改服务端草稿协议、不迁出 BrowserRouter 的边界内，这些问题不阻断上线。建议优先修 R1（改动很小），其余可登记为后续债务。是否合并和部署由用户按项目约定决定，本结论不构成生产授权。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "medium",
+      "location": "src/hooks/useDraftAutosave.ts：tick 的 catch 分支、flushOnUnload 的 .catch 分支，以及 evaluateTickSync / evaluateUnloadFlush 末尾的 snapshot === lastSnapshot 判定",
+      "evidence": "普通网络失败时，tick 只执行 setStatus('failed')，卸载通道的 catch 对非 413/429 错误不做任何处理，两者都不改 lastSnapshotRef。随后 finally 清空 latestInflightWriteRef，hasConflictingInflight 变为 false。被更新序号取代的旧请求即使成功，也会因 capturedSeq !== currentSeq 被忽略，不会留下“服务端内容已变”的记录。",
+      "problem": "冲突保护只在请求在途期间有效，请求以失败或未知结果结束后，旧基线会重新被信任。场景一：基线为 A，tick 发送 B 且服务端已入库，但响应丢失；用户撤销回 A 后，tick 与离页都判定 snapshot === lastSnapshot 而跳过，服务端仍留着 B。场景二：tick 的 B 在途时用户撤销回 A 并切走标签页，补发 A 的 keepalive 失败而 B 成功；用户回来后同样不再补发。此时顶栏显示无变更，若用户未做主保存就关闭页面，下次恢复弹窗会给出已撤销的 B。该状态要等到下一次编辑或主保存才会纠正。触发需要网络异常叠加撤销，因此定为 medium。",
+      "suggestion": "写入以非 413/429 错误结束且上下文仍有效时，把 lastSnapshotRef 置为 null，并将 hasDraftOnServerRef 置为 true，表示服务端状态未知，使下一次 tick 或离页必定重新同步。被取代的旧请求成功返回时，如果画布、baseVersion 和 resetVersion 均未变化，而最新一次写入已失败，也应按未知状态处理。建议补一条“B 失败 → 撤销回 A → 必须 put”的时序测试。"
+    },
+    {
+      "id": "R2",
+      "severity": "low",
+      "location": "src/hooks/useDraftAutosave.ts：tick 与 flushOnUnload 的暂停期成功回包分支、eager baseline effect、flushOnUnload 的 .catch 分支",
+      "evidence": "PUT 成功但恰逢 paused 时会执行 setStatus('failed')；eager baseline 只收敛 saving：setStatus((prev) => (prev === 'saving' ? 'no_changes' : prev))。另外，卸载通道的 catch 对普通网络错误不更新 status。",
+      "problem": "（1）草稿 PUT 在途时用户点击主保存，草稿成功回包落在暂停期内，状态会变成 failed；主保存成功后 eager baseline 不清理 failed，顶栏最长约 30 秒仍显示草稿保存失败，直到下一次 tick 才恢复。（2）tick 在途（saving）时被卸载写入取代，而卸载写入又因网络失败，两条路径都不更新状态，顶栏会停在 saving 直到下一次 tick。两者只误导用户，不丢数据。",
+      "suggestion": "eager baseline 在 reset 后把 failed、too_large、quota 一并收敛为 no_changes。暂停期成功回包不要标为 failed，可保持 saving 或改为 no_changes。卸载 catch 的普通错误分支补上 setStatus('failed')。"
+    },
+    {
+      "id": "R3",
+      "severity": "low",
+      "location": "src/hooks/useDraftAutosave.ts：tick 与 flushOnUnload 的并发 putDraft；server/routes/drafts.ts：PUT /api/canvases/:cid/draft",
+      "evidence": "卸载写入不再等待或取消在途的 tick 写入，两个 PUT 可以并行。服务端路由直接调用 putDraft 做 upsert，请求体只传 data 与 baseVersion，路由中没有客户端写序号比较。",
+      "problem": "writeSeqRef 只能保证客户端回包不乱序，不能保证服务端的处理顺序。如果较早发出的 B 比后发的 A 更晚被服务端处理，B 会覆盖 A，而客户端把 A 记为已保存；若页面随即关闭，则没有后续修正机会。内网单机环境下概率很低，且不改服务端协议是已声明的边界，因此仅作为残余风险记录。",
+      "suggestion": "本次可接受。后续可在客户端为 tick 的 PUT 接入 AbortController，在发出内容不同的卸载写入前取消旧请求，以缩小窗口（不能完全消除）。若将来允许改协议，再加入单调写序号，由服务端拒绝旧写入。"
+    },
+    {
+      "id": "R4",
+      "severity": "low",
+      "location": "附录 A：src/hooks/useMultiCanvas.ts 的 updateSheetData；关联 src/hooks/useDraftAutosave.ts 的 !dirty → rebaseline 分支",
+      "evidence": "changed 在 setProject 的 updater 内赋值，并在 setProject 调用后立即用 if (changed) markDirty() 读取。本次改动后，草稿 tick 与离页在 !dirty 且没有服务端草稿时，只会把已变化的快照吸收为新基线，不发送 PUT。",
+      "problem": "React 不保证 updater 在 setState 调用期间同步执行；同一组件已有待处理更新时，updater 可能推迟到渲染阶段，此时 changed 仍为 false，markDirty 会被漏调。该写法不在本次 diff 中，属于既有问题，但以前草稿通道不依赖 dirty，仍能兜底；现在漏标 dirty 会让这次编辑同时失去草稿保护。只影响加载或保存后的首次编辑，且后续编辑通常会重新标脏，因此定为 low。材料中没有实际复现证据。",
+      "suggestion": "把变更判定移出 updater：用 projectRef 中的最新 project 先做比较，再分别调用 setProject 与 markDirty；或在 project 变化的 effect 中统一推导 dirty。可作为后续债务处理。"
+    },
+    {
+      "id": "R5",
+      "severity": "low",
+      "location": "src/pages/DraftSandbox/index.tsx：nodes/edges 持久化 effect 的 contentKey === lastPersistedContentRef.current 提前返回分支",
+      "evidence": "该分支只执行 hasPendingSaveRef.current = false 后返回，没有清除 storageError；storageError 只在实际执行 saveDraft 后才更新。",
+      "problem": "存储满时添加节点导致保存失败，顶栏出现黄字；用户撤销回上次已落盘的内容后，当前画布与本地存储已经一致，返回登录也不再拦截，但黄字“本地保存失败，请立即导出”仍会保留，直到下次写入成功。提示与真实状态不一致，不影响数据。",
+      "suggestion": "在提前返回前调用 setStorageError(null)；该值已为 null 时不会造成实质影响。"
+    }
+  ],
+  "unverified_checks": [
+    "本次仅做静态审查，未执行任何命令。843 条单测、类型检查、vite build 和 Playwright E1–E7 的结果均来自送审说明，未独立验证。",
+    "附录 C 的新增单测覆盖的是 evaluateUnloadFlush、evaluateTickSync、serializeDraftBusinessSnapshot 等纯函数。材料中未见 Hook 级时序测试，因此 finally 按 seq 释放、暂停期回包、eager baseline 与主循环 effect 的先后顺序只经过静态推演。",
+    "未提供 useMultiCanvas.ts 全文，无法确认主保存中 pause、resume、DELETE draft 与 resetDraftAutosaveSnapshot 的实际顺序，也无法确认保存耗时超过默认 5 秒暂停时的行为。",
+    "未提供 loadProject 与草稿恢复 Hook 的实现，无法确认恢复草稿后是否标记 dirty，以及恢复后服务端旧草稿如何处理。若恢复后不标脏，恢复内容会被当作基线而不再写草稿。",
+    "未提供 src/api/canvases.ts 的 putDraft，无法确认 keepalive 透传、超时策略与错误对象的 status 字段。若请求没有超时，长期挂起的 tick 会阻塞同序号的后续 tick。",
+    "未提供 server/services/drafts.ts，upsert 与配额检查的具体实现未核实。",
+    "E7 覆盖的存储满场景未涉及“保存失败后撤销回已落盘内容”时的黄字清除（见 R5），材料不足以确认是否测过。",
+    "deploy.ps1 的探活重试逻辑静态阅读未见问题，但未在真实 PM2 重启与连接重置场景下验证。"
+  ]
+}

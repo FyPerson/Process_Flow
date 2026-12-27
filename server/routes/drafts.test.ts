@@ -415,4 +415,51 @@ describe('P4B drafts 路由契约', () => {
     assert.equal(aliceBody.draft.data, aliceData);
     assert.equal(adminBody.draft.data, adminData);
   });
+
+  it('18. 同会话乱序 PUT（先到 seq=2 的 B，晚到 seq=1 的 A）→ 服务端事务内忽略旧序号，最终保留 B（四审 Codex R1）', async () => {
+    const cid = await createPrivateCanvas(ALICE, 'seq-order');
+    const dataA = JSON.stringify({ snapshot: 'A' });
+    const dataB = JSON.stringify({ snapshot: 'B' });
+    const dataC = JSON.stringify({ snapshot: 'C' });
+    const sid = 'ds_test_session_order';
+
+    const resB = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataB, baseVersion: 1, clientSessionId: sid, clientSeq: 2 }),
+    });
+    assert.equal(resB.status, 200);
+    const bodyB = (await resB.json()) as { ok: boolean; staleIgnored?: boolean };
+    assert.equal(bodyB.ok, true);
+    assert.equal(bodyB.staleIgnored, undefined);
+
+    // 迟到的旧请求 seq=1 到达 → 返回 200 staleIgnored=true，不覆盖 SQLite 中的 B
+    const resLateA = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataA, baseVersion: 1, clientSessionId: sid, clientSeq: 1 }),
+    });
+    assert.equal(resLateA.status, 200);
+    const bodyLateA = (await resLateA.json()) as { ok: boolean; staleIgnored?: boolean };
+    assert.equal(bodyLateA.staleIgnored, true);
+
+    const getAfterLate = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      headers: authHeader(ALICE),
+    });
+    const afterLate = (await getAfterLate.json()) as { draft: { data: string } };
+    assert.equal(afterLate.draft.data, dataB, 'late seq=1 must not overwrite newer seq=2');
+
+    // 更新序号 seq=3 到达 → 正常覆盖
+    const resC = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      method: 'PUT',
+      headers: jsonHeader(ALICE),
+      body: JSON.stringify({ data: dataC, baseVersion: 1, clientSessionId: sid, clientSeq: 3 }),
+    });
+    assert.equal(resC.status, 200);
+    const getAfterC = await fetch(`${baseUrl}/api/canvases/${cid}/draft`, {
+      headers: authHeader(ALICE),
+    });
+    const afterC = (await getAfterC.json()) as { draft: { data: string } };
+    assert.equal(afterC.draft.data, dataC);
+  });
 });

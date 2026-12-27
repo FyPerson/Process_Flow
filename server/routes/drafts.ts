@@ -116,6 +116,8 @@ draftsRouter.put(
       canvasId: cid,
       data: body.data,
       baseVersion: body.baseVersion,
+      clientSessionId: body.clientSessionId,
+      clientSeq: body.clientSeq,
     });
 
     if (!result.ok) {
@@ -125,7 +127,11 @@ draftsRouter.put(
       });
       return;
     }
-    res.json({ ok: true, savedAt: result.savedAt });
+    res.json({
+      ok: true,
+      savedAt: result.savedAt,
+      ...(result.staleIgnored ? { staleIgnored: true } : {}),
+    });
   },
 );
 

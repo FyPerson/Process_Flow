@@ -484,6 +484,7 @@ export function useMultiCanvas(
           if (canvasIdRef.current !== canvasIdProp) return;
           // 真正 ref-first：先同步 ref，再 setState
           serverVersionRef.current = row.version;
+          projectRef.current = row.data;
           setMissingLaneOwners(ownerlessServerLanes(row.data));
           setProject(row.data);
           setCanvasId(row.id);
@@ -562,6 +563,7 @@ export function useMultiCanvas(
       const projectData: MultiCanvasProject = isMultiCanvasProject(data)
         ? data
         : migrateToMultiCanvas(data);
+      projectRef.current = projectData;
       setProject(projectData);
       setIsLoading(false);
       bumpLoadRevision();
@@ -769,28 +771,38 @@ export function useMultiCanvas(
   // 更新画布数据（由 FlowCanvasContent 调用）
   // 关键：对比序列化结果，与当前 sheet 完全相同就不更新 project、不 markDirty。
   // 避免 React Flow 选中/拖拽中等 UI-only 变化反复触发自动保存（codex 必修 #5）
+  // 四审 Codex R4 + Claude R4：同步基于 projectRef.current 判定内容是否变化，
+  // 不依赖 setProject 函数式 updater 同步执行后写外部局部变量，防止 React 延迟执行 updater 漏标 dirty
   const updateSheetData = useCallback(
     (sheetId: string, nodes: Node<FlowNodeData>[], edges: Edge[]) => {
+      const current = projectRef.current;
+      if (!current) return;
+      const currentTarget = current.sheets.find((s) => s.id === sheetId);
+      if (!currentTarget) return;
+
       const storageNodes = convertNodesToStorage(nodes);
       const storageEdges = convertEdgesToStorage(edges);
 
-      let changed = false;
+      // 用 key-order 无关的 deepEqual，避免外部导入数据 / 老存档的字段顺序差异产生假 dirty
+      // P3D-1 codex 三审 Finding 1：节点比较前 strip 服务端独占 meta（created_at/updated_*等），
+      // 否则刚 GET 的画布会因为反向通路缺字段被判 dirty → 触发空保存涨版本号。
+      const sameNodes = deepEqualStorageNodes(currentTarget.nodes, storageNodes);
+      const sameEdges = deepEqualStorage(currentTarget.connectors, storageEdges);
+      if (sameNodes && sameEdges) {
+        return;
+      }
+
       setProject((prev) => {
         if (!prev) return prev;
         const target = prev.sheets.find((s) => s.id === sheetId);
         if (!target) return prev;
-
-        // 用 key-order 无关的 deepEqual，避免外部导入数据 / 老存档的字段顺序差异产生假 dirty
-        // P3D-1 codex 三审 Finding 1：节点比较前 strip 服务端独占 meta（created_at/updated_*等），
-        // 否则刚 GET 的画布会因为反向通路缺字段被判 dirty → 触发空保存涨版本号。
-        const sameNodes = deepEqualStorageNodes(target.nodes, storageNodes);
-        const sameEdges = deepEqualStorage(target.connectors, storageEdges);
-        if (sameNodes && sameEdges) {
+        if (
+          deepEqualStorageNodes(target.nodes, storageNodes) &&
+          deepEqualStorage(target.connectors, storageEdges)
+        ) {
           return prev;
         }
-        changed = true;
-
-        return {
+        const next: MultiCanvasProject = {
           ...prev,
           sheets: prev.sheets.map((sheet) => {
             if (sheet.id !== sheetId) return sheet;
@@ -802,10 +814,10 @@ export function useMultiCanvas(
           }),
           updatedAt: Date.now(),
         };
+        projectRef.current = next;
+        return next;
       });
-      if (changed) {
-        markDirty();
-      }
+      markDirty();
     },
     [markDirty]
   );
@@ -837,6 +849,7 @@ export function useMultiCanvas(
       if (canvasIdRef.current !== id) return;
       canvasIdRef.current = row.id;
       serverVersionRef.current = row.version;
+      projectRef.current = row.data;
       setMissingLaneOwners(ownerlessServerLanes(row.data));
       setProject(row.data);
       setCanvasId(row.id);
@@ -1067,6 +1080,7 @@ export function useMultiCanvas(
       // 用户在 GET 期间切走了，丢弃结果
       if (canvasIdRef.current !== capturedCanvasId) return;
       serverVersionRef.current = row.version;
+      projectRef.current = row.data;
       setMissingLaneOwners(ownerlessServerLanes(row.data));
       setProject(row.data);
       setServerVersion(row.version);
