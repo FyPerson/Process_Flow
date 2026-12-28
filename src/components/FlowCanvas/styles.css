@@ -320,20 +320,25 @@
   overflow: hidden;
 }
 
-/* 独立或嵌入态系统现状图例（不截获画布手势） */
+/* 独立或嵌入态系统现状图例（默认不截获画布手势，交互态仅卡片内部响应点击） */
 .react-flow__panel.system-status-legend,
 .system-status-legend--embedded {
   pointer-events: none;
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 6px 20px;
-  padding: 10px 14px;
+  gap: 6px 10px;
+  padding: 10px 12px;
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid var(--border, #dde5ee);
   border-radius: var(--radius-md, 10px);
   box-shadow: var(--shadow-md);
   font-size: 12px;
   color: var(--text-secondary, #475467);
+}
+
+.react-flow__panel.system-status-legend.system-status-legend--interactive,
+.system-status-legend--interactive {
+  pointer-events: auto;
 }
 
 .react-flow__panel.system-status-legend {
@@ -345,16 +350,82 @@
   margin-right: calc(15px + var(--detail-panel-width, 480px));
 }
 
-.system-status-legend strong {
+.system-status-legend__header {
   grid-column: 1 / -1;
-  color: var(--text-primary, #182230);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 2px;
 }
 
-.system-status-legend span {
+.system-status-legend__header strong {
+  color: var(--text-primary, #182230);
+  font-size: 12px;
+}
+
+.system-status-legend__hint {
+  font-size: 11px;
+  color: var(--text-muted, #667085);
+}
+
+.system-status-legend__clear {
+  border: none;
+  background: var(--accent-soft, #e7f6f8);
+  color: var(--accent, #0f7f8d);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.system-status-legend__clear:hover {
+  background: rgba(15, 127, 141, 0.18);
+}
+
+.system-status-legend > span,
+.system-status-legend__item {
   display: flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
+}
+
+.system-status-legend__item {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--radius-xs, 5px);
+  padding: 4px 6px;
+  margin: -2px -4px;
+  color: inherit;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.system-status-legend__item:hover:not(:disabled) {
+  background: var(--bg-surface-hover, #f1f5f9);
+  color: var(--text-primary, #182230);
+}
+
+.system-status-legend__item.active {
+  background: var(--accent-soft, #e7f6f8);
+  border-color: var(--accent-border, #9fd8df);
+  color: var(--accent, #0f7f8d);
+  font-weight: 600;
+}
+
+.system-status-legend__item:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.system-status-legend__label {
+  display: inline;
 }
 
 .system-status-legend i {
@@ -362,11 +433,13 @@
   height: 12px;
   border: 1px solid #cbd5e1;
   border-radius: 3px;
+  flex-shrink: 0;
 }
 
 .system-status-legend b {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+  padding-left: 6px;
 }
 
 /* =====================================================================
@@ -623,4 +696,56 @@
 
 .source-edge-highlight {
   z-index: 999;
+}
+
+/* =====================================================================
+   v1.22.0：系统现状图例筛选高亮（纯视图态，经 Context 作用在节点/边内部，不修改 nodes/edges）
+   R2：不覆盖 React Flow 外层节点 z-index，避免破坏选中抬升与父子层级
+   R3：导出图片期间由 .bf-exporting-png 临时恢复完整视觉
+   ===================================================================== */
+.status-filter-dim {
+  opacity: 0.22;
+  transition: opacity 0.18s ease;
+}
+
+.status-filter-edge-dim {
+  opacity: 0.18;
+  transition: opacity 0.18s ease;
+}
+
+.status-filter-match {
+  opacity: 1 !important;
+  transition: opacity 0.18s ease;
+}
+
+.status-filter-match.node-process,
+.status-filter-match.node-subprocess {
+  box-shadow: 0 0 0 3px rgba(15, 127, 141, 0.28), 0 6px 18px rgba(15, 127, 141, 0.18) !important;
+}
+
+.status-filter-match.node-decision .diamond-shape svg polygon {
+  filter: drop-shadow(0 0 7px rgba(15, 127, 141, 0.55)) !important;
+}
+
+.status-filter-match.node-data .data-shape svg rect,
+.status-filter-match.node-data .data-shape svg line {
+  filter: drop-shadow(0 0 7px rgba(15, 127, 141, 0.55)) !important;
+}
+
+.bf-exporting-png .status-filter-dim,
+.bf-exporting-png .status-filter-edge-dim {
+  opacity: 1 !important;
+  transition: none !important;
+}
+
+.bf-exporting-png .status-filter-match.node-process,
+.bf-exporting-png .status-filter-match.node-subprocess {
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+.bf-exporting-png .status-filter-match.node-decision .diamond-shape svg polygon,
+.bf-exporting-png .status-filter-match.node-data .data-shape svg rect,
+.bf-exporting-png .status-filter-match.node-data .data-shape svg line {
+  filter: none !important;
 }

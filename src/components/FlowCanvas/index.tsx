@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useRef, memo, useMemo } from 'react';
+import { useCallback, useState, useEffect, useLayoutEffect, useRef, memo, useMemo } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -19,9 +19,17 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
-import { FlowNodeData, NodeUpdateParams, EdgeUpdateParams, MultiCanvasProject, CanvasSheet } from '../../types/flow';
+import { FlowNodeData, NodeUpdateParams, EdgeUpdateParams, MultiCanvasProject, CanvasSheet, SystemStatus } from '../../types/flow';
 import type { UserPublic } from '../../auth/api';
 import { canEditNodeData, canDeleteNodeData } from '../../auth/canEditNode';
+import {
+  applyBatchSystemStatus,
+  canBatchSetSystemStatus,
+  countSystemStatus,
+  getBatchSystemStatusEligibleNodes,
+  type SystemStatusFilter,
+} from '../../utils/systemStatus';
+import { SystemStatusFilterContext } from './systemStatusFilterContext';
 import { CustomNode } from '../CustomNode';
 import { GroupNode } from '../GroupNode';
 import { TextNode } from '../TextNode';
@@ -94,6 +102,13 @@ interface FlowCanvasProps {
   /** v1.18.5：mount 时回传 fitView 函数给 caller，用于导出图片前框入全部节点。
    *  仅暴露 fitView（最小面），不暴露整个 ReactFlowInstance 以避免 caller 滥用内部 state。 */
   onFitViewReady?: (fitView: () => void) => void;
+  /** v1.22.0：批量系统现状标注完成后的轻提示回调（交给上层 Toast） */
+  onBatchSystemStatusFeedback?: (info: {
+    status: SystemStatus | undefined;
+    updatedCount: number;
+    skippedCount: number;
+    eligibleCount: number;
+  }) => void;
 }
 
 import { OffscreenIndicators } from './OffscreenIndicators';
@@ -136,6 +151,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   onImport,
   annotationsBundle,
   onFitViewReady,
+  onBatchSystemStatusFeedback,
 }: {
   sheetId?: string;
   initialNodes: Node<FlowNodeData>[];
@@ -159,6 +175,12 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   annotationsBundle?: AnnotationsBundle | null;
   /** v1.18.5：导出图片前框入全部节点用，仅暴露 fitView */
   onFitViewReady?: (fitView: () => void) => void;
+  onBatchSystemStatusFeedback?: (info: {
+    status: SystemStatus | undefined;
+    updatedCount: number;
+    skippedCount: number;
+    eligibleCount: number;
+  }) => void;
 }) {
   // 迁移旧的 edge handle ID
   const migratedEdges = initialEdges.map((edge) => {
@@ -944,6 +966,66 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   // Determine alignment toolbar visibility (when more than 1 node is selected)
   const showAlignmentToolbar = canAlignNodes(nodes, user, !readOnly);
 
+  // v1.22.0 3A：多选批量系统现状标注（与对齐条共享浮动栏，单次历史、严守权限）
+  const batchEligibleNodes = useMemo(
+    () => (readOnly ? [] : getBatchSystemStatusEligibleNodes(nodes, user, !readOnly)),
+    [nodes, readOnly, user],
+  );
+  const canBatchStatus = useMemo(
+    () => !readOnly && canBatchSetSystemStatus(nodes, user, !readOnly),
+    [nodes, readOnly, user],
+  );
+  const [batchStatusRequest, markBatchStatusRequest] = useState<{ before: Node<FlowNodeData>[] } | null>(null);
+  const batchStatusConsumed = useRef(batchStatusRequest);
+  useLayoutEffect(() => {
+    if (!batchStatusRequest || batchStatusConsumed.current === batchStatusRequest) return;
+    batchStatusConsumed.current = batchStatusRequest;
+    if (nodes !== batchStatusRequest.before) {
+      saveHistory(nodes, edges, 'explicit');
+    }
+  }, [batchStatusRequest, nodes, edges, saveHistory]);
+
+  const handleBatchSetSystemStatus = useCallback(
+    (status: SystemStatus | undefined) => {
+      if (readOnly) return;
+      const preview = applyBatchSystemStatus(getNodes(), status, user, !readOnly);
+      if (preview.updatedCount === 0) {
+        if (preview.eligibleCount > 0) {
+          onBatchSystemStatusFeedback?.({
+            status,
+            updatedCount: 0,
+            skippedCount: preview.skippedCount,
+            eligibleCount: preview.eligibleCount,
+          });
+        }
+        return;
+      }
+      markBatchStatusRequest({ before: nodes });
+      setNodes((current) => applyBatchSystemStatus(current, status, user, !readOnly).nodes);
+      onBatchSystemStatusFeedback?.({
+        status,
+        updatedCount: preview.updatedCount,
+        skippedCount: preview.skippedCount,
+        eligibleCount: preview.eligibleCount,
+      });
+    },
+    [readOnly, getNodes, user, nodes, setNodes, onBatchSystemStatusFeedback],
+  );
+
+  // v1.22.0 3B：按系统现状图例筛选/高亮（纯视图态，经 Context 下发给节点/边组件）
+  // R1 根治：不改传给 ReactFlow 的 nodes/edges，彻底避免 useReactFlow().getNodes()/setNodes() 回写污染
+  // R8：有效标注归零时同步重置 statusFilter，避免之后重新标注时旧筛选意外恢复
+  const [statusFilter, setStatusFilter] = useState<SystemStatusFilter | null>(null);
+  const hasStatusAnnotations = useMemo(() => countSystemStatus(nodes) !== null, [nodes]);
+  const [prevHasStatusAnnotations, setPrevHasStatusAnnotations] = useState(hasStatusAnnotations);
+  if (prevHasStatusAnnotations !== hasStatusAnnotations) {
+    setPrevHasStatusAnnotations(hasStatusAnnotations);
+    if (!hasStatusAnnotations && statusFilter !== null) {
+      setStatusFilter(null);
+    }
+  }
+  const activeStatusFilter = hasStatusAnnotations ? statusFilter : null;
+
   const canLayout = canLayoutNodes(nodes, user, !readOnly);
   // P2：悬浮左侧 Dock（默认 50px 图标条，点击首项切 164px 展开态；只读态整条不渲染）
   const [isDockExpanded, setIsDockExpanded] = useState(false);
@@ -1082,6 +1164,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
 
   return (
     <AnnotationBadgeContext.Provider value={annotationBadgeContextValue}>
+    <SystemStatusFilterContext.Provider value={activeStatusFilter}>
     <div className="flow-canvas-container">
       {/* Main Canvas Area */}
       <div className="canvas-area" ref={canvasAreaRef}>
@@ -1307,8 +1390,11 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
         )}
 
         <AlignmentToolbar
-          visible={!readOnly && showAlignmentToolbar}
+          visible={!readOnly && (showAlignmentToolbar || canBatchStatus)}
+          showAlignControls={showAlignmentToolbar}
           onAlign={alignNodes}
+          batchStatusCount={canBatchStatus ? batchEligibleNodes.length : 0}
+          onBatchSetSystemStatus={handleBatchSetSystemStatus}
         />
 
         {/* P2：Ctrl+F 节点快速搜索浮窗（位于 viewport 外，不进 PNG） */}
@@ -1390,7 +1476,13 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
             position="bottom-right"
             className={`canvas-bottom-right-stack${panelVisible ? ' with-detail-panel' : ''}`}
           >
-            <SystemStatusLegend nodes={nodes} panelVisible={panelVisible} embedded />
+            <SystemStatusLegend
+              nodes={nodes}
+              panelVisible={panelVisible}
+              embedded
+              activeFilter={activeStatusFilter}
+              onToggleFilter={setStatusFilter}
+            />
             {showMiniMap && (
               <MiniMap
                 className="canvas-minimap"
@@ -1446,6 +1538,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
         />
       )}
     </div>
+    </SystemStatusFilterContext.Provider>
     </AnnotationBadgeContext.Provider>
   );
 });
@@ -1471,6 +1564,7 @@ export function FlowCanvas({
   onImport,
   annotationsBundle,
   onFitViewReady,
+  onBatchSystemStatusFeedback,
 }: FlowCanvasProps) {
   // 使用 sheetId 作为 key 确保 ReactFlowProvider 和 FlowCanvasContent 都重新挂载
   return (
@@ -1495,6 +1589,7 @@ export function FlowCanvas({
         onImport={onImport}
         annotationsBundle={annotationsBundle}
         onFitViewReady={onFitViewReady}
+        onBatchSystemStatusFeedback={onBatchSystemStatusFeedback}
       />
     </ReactFlowProvider>
   );

@@ -90,6 +90,9 @@ const TEXT_IN_GROUP: LoadedStorageNode = {
   textFontFamily: 'kaiti',
   textFontSize: 32,
   textColor: '#dc2626',
+  textBackgroundColor: '#fffbeb',
+  textBorderColor: '#fcd34d',
+  textAlign: 'center',
 } as LoadedStorageNode;
 
 const PLAIN_NODES: LoadedStorageNode[] = [
@@ -161,19 +164,25 @@ describe('S0 往返 ①：三字段逐值相等（普通 / 分组 / 文本框，
     assert.equal(out.textColor, '');
   });
 
-  it('文本框：三字段逐值相等', () => {
+  it('文本框：样式六字段逐值相等', () => {
     const [out] = roundtrip([TEXT_IN_GROUP]);
     assert.equal(out.textFontFamily, 'kaiti');
     assert.equal(out.textFontSize, 32);
     assert.equal(out.textColor, '#dc2626');
+    assert.equal(out.textBackgroundColor, '#fffbeb');
+    assert.equal(out.textBorderColor, '#fcd34d');
+    assert.equal(out.textAlign, 'center');
   });
 
-  it('加载后 data 上三字段也在（TextNode 组件读这三个字段名）', () => {
+  it('加载后 data 上样式字段也在（TextNode 组件读这些字段名）', () => {
     const [flow] = load([TEXT_IN_GROUP]);
     const d = flow.data as unknown as Record<string, unknown>;
     assert.equal(d.textFontFamily, 'kaiti');
     assert.equal(d.textFontSize, 32);
     assert.equal(d.textColor, '#dc2626');
+    assert.equal(d.textBackgroundColor, '#fffbeb');
+    assert.equal(d.textBorderColor, '#fcd34d');
+    assert.equal(d.textAlign, 'center');
     const [g] = load([GROUP_WITH_STYLE]);
     assert.equal((g.data as unknown as Record<string, unknown>).textColor, '');
     const [n] = load([NORMAL_WITH_STYLE]);
@@ -216,7 +225,14 @@ describe('S0 往返：未设置时不产生键', () => {
     it(`${n.type}：未设置三字段 → 往返后三个键都不存在，且与基线完全一致`, () => {
       const [raw] = convertNodesToStorage(load([n]));
       const out = clone(raw);
-      for (const k of ['textFontFamily', 'textFontSize', 'textColor']) {
+      for (const k of [
+        'textFontFamily',
+        'textFontSize',
+        'textColor',
+        'textBackgroundColor',
+        'textBorderColor',
+        'textAlign',
+      ]) {
         assert.equal(Object.hasOwn(raw, k), false, `序列化前不应存在 ${k}`);
         assert.equal(k in out, false, `${k} 不应产生键`);
       }

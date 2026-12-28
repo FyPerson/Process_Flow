@@ -61,13 +61,22 @@ function seedUsers() {
   stmt.run(BOB.id, BOB.username, BOB.role, now, now);
 }
 
-type FieldKey = 'textFontFamily' | 'textFontSize' | 'textColor';
+type FieldKey =
+  | 'textFontFamily'
+  | 'textFontSize'
+  | 'textColor'
+  | 'textBackgroundColor'
+  | 'textBorderColor'
+  | 'textAlign';
 
-// 三字段各自的 [基线值, 值 1, 值 2]
+// 六字段各自的 [基线值, 值 1, 值 2]
 const FIELD_CASES: { field: FieldKey; base: unknown; v1: unknown; v2: unknown }[] = [
   { field: 'textFontFamily', base: 'heiti', v1: 'kaiti', v2: 'songti' },
   { field: 'textFontSize', base: 24, v1: 32, v2: 48 },
   { field: 'textColor', base: '#000000', v1: '#dc2626', v2: '#16a34a' },
+  { field: 'textBackgroundColor', base: '#f8fafc', v1: '#f0fdfa', v2: '#fffbeb' },
+  { field: 'textBorderColor', base: '#cbd5e1', v1: '#5eead4', v2: '#fcd34d' },
+  { field: 'textAlign', base: 'left', v1: 'center', v2: 'right' },
 ];
 
 type SheetNode = MultiCanvasProjectInput['sheets'][number]['nodes'][number];
@@ -94,6 +103,9 @@ function baseProject(): MultiCanvasProjectInput {
             textFontFamily: 'heiti',
             textFontSize: 24,
             textColor: '#000000',
+            textBackgroundColor: '#f8fafc',
+            textBorderColor: '#cbd5e1',
+            textAlign: 'left',
           },
           {
             id: 'n2',

@@ -111,6 +111,9 @@ function legacyProject(): MultiCanvasProjectInput {
             textFontFamily: 'kaiti',
             textFontSize: 32,
             textColor: '#dc2626',
+            textBackgroundColor: '#f0fdfa',
+            textBorderColor: '#5eead4',
+            textAlign: 'right',
           },
         ],
         connectors: [],
@@ -208,6 +211,9 @@ describe('S0 非作者打开后自动保存（历史带三字段的普通节点 
     assert.equal(byId.get('n_1')!.textFontSize, 18);
     assert.equal(byId.get('n_t1')!.textColor, '#dc2626');
     assert.equal(byId.get('n_t1')!.textFontFamily, 'kaiti');
+    assert.equal(byId.get('n_t1')!.textBackgroundColor, '#f0fdfa');
+    assert.equal(byId.get('n_t1')!.textBorderColor, '#5eead4');
+    assert.equal(byId.get('n_t1')!.textAlign, 'right');
     assert.equal(byId.get('n_t1')!.parentId, 'g_1');
     // 节点创建者没被改成 Bob
     const metas = db

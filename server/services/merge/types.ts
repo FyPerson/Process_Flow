@@ -334,11 +334,14 @@ export type StorageNodeContentFields = {
   collapsed?: boolean;
   expandedSize?: { width: number | string; height: number | string };
   description?: string;
-  // 文本框格式三字段（S0，修缺陷 #1）：必须进白名单，否则并发合并静默丢失，
+  // 文本框样式字段（S0 + v1.22.0）：必须进白名单，否则并发合并静默丢失，
   // 且非作者修改/清除不触发 nodes.modified → 绕过 forbidden_modify_others_node 检查
   textFontFamily?: 'heiti' | 'yahei' | 'kaiti' | 'songti' | 'fangsong';
   textFontSize?: number;
   textColor?: string;
+  textBackgroundColor?: string;
+  textBorderColor?: string;
+  textAlign?: 'left' | 'center' | 'right';
 };
 
 // storage 层 node（按 server/schemas/canvas.ts NodeSchema 实际持久化字段显式声明）
@@ -454,9 +457,12 @@ export const NODE_DIFF_FIELDS = [
   'collapsed',
   'expandedSize',
   'description',    // H1 必修：节点描述 storage
-  'textFontFamily', // S0：文本框字体（修缺陷 #1，方案 §4.5 第 6 项）
-  'textFontSize',   // S0：文本框字号
-  'textColor',      // S0：文本框颜色（"" 为合法值；清除 = 键缺失 → diff 记 after:undefined）
+  'textFontFamily',      // S0：文本框字体（修缺陷 #1，方案 §4.5 第 6 项）
+  'textFontSize',        // S0：文本框字号
+  'textColor',           // S0：文本框颜色（"" 为合法值；清除 = 键缺失 → diff 记 after:undefined）
+  'textBackgroundColor', // v1.22.0：文本框浅底背景色
+  'textBorderColor',     // v1.22.0：文本框细边框色
+  'textAlign',           // v1.22.0：文本框文字对齐方式
   // 注：data 不入白名单 —— schema NodeSchema 顶层无 data 字段（React Flow 客户端的 data
   //     在 BFV processedNodes 派生时构造，存储路径 storage 里所有节点字段都在顶层）
 ] as const;

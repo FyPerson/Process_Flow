@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useRef, useEffect, CSSProperties } from 'react';
+import { memo, useState, useCallback, useRef, useEffect, useContext, CSSProperties } from 'react';
 import {
   Handle,
   Position,
@@ -10,7 +10,12 @@ import {
 
 import { FlowNodeData } from '../../types/flow';
 import { getUniqueName } from '../../utils/uniqueName';
-import { SYSTEM_STATUS_COLORS, supportsSystemStatus } from '../../utils/systemStatus';
+import {
+  SYSTEM_STATUS_COLORS,
+  matchesSystemStatusFilterData,
+  supportsSystemStatus,
+} from '../../utils/systemStatus';
+import { SystemStatusFilterContext } from '../FlowCanvas/systemStatusFilterContext';
 import { formatDeprecatedTooltip } from '../../utils/formatDeprecated';
 import { formatCreatorName } from '../../auth/formatCreatorName';
 import { useAnnotationBadge } from '../NodeDetailPanel/annotationBadgeContext';
@@ -24,6 +29,7 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
   const nodeData = data as unknown as FlowNodeData;
   const { setNodes, getNode, getNodes } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
+  const activeStatusFilter = useContext(SystemStatusFilterContext);
 
   // 编辑状态
   const [isEditing, setIsEditing] = useState(false);
@@ -246,7 +252,13 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
       }
     }
 
-    return `${baseClass} ${typeClass} ${subTypeClass} ${expandableClass} ${selectedClass} ${customBgClass} ${statusColors ? 'has-system-status' : ''} ${hasScreenshotsClass} ${deprecatedClass} ${notEditableClass}`.trim();
+    const statusFilterClass = activeStatusFilter
+      ? (matchesSystemStatusFilterData(nodeData, activeStatusFilter)
+        ? 'status-filter-match'
+        : 'status-filter-dim')
+      : '';
+
+    return `${baseClass} ${typeClass} ${subTypeClass} ${expandableClass} ${selectedClass} ${customBgClass} ${statusColors ? 'has-system-status' : ''} ${hasScreenshotsClass} ${deprecatedClass} ${notEditableClass} ${statusFilterClass}`.trim();
   };
 
   // P3D-2 step 8：节点创建者 hover tooltip

@@ -12,6 +12,7 @@ import { PublicEditWarningDialog } from '../../components/PublicEditWarningDialo
 import { useToast } from '../../components/Toast';
 import { downloadCanvasFromServer, downloadProjectAsLocal } from '../../utils/canvas-export';
 import { exportCanvasAsPng } from '../../utils/export-image';
+import { countStorageSystemStatus, getSystemStatusLabel } from '../../utils/systemStatus';
 import { importCanvas, putDraft as apiPutDraft } from '../../api/canvases';
 import { canonicalizeProject } from '../../hooks/useDraftAutosave';
 import type { MergeReport, MergeWarning } from '../../api/canvases.types';
@@ -20,6 +21,7 @@ import {
   FlowDefinition,
   FlowNodeData,
   MultiCanvasProject,
+  SystemStatus,
   createEmptyProject,
 } from '../../types/flow';
 import { useMultiCanvas } from '../../hooks/useMultiCanvas';
@@ -604,7 +606,13 @@ export function BusinessFlowVisualization() {
     });
   }, [getProjectData, canvasId, conflict]);
 
-  // v1.18.5 #38：导出当前 React Flow 视图为 PNG
+  // v1.22.0 3C：当前页系统现状统计（无标注时为 null，不展示"导出 PNG（含图例）"项）
+  const activeStatusCounts = useMemo(
+    () => (activeSheet ? countStorageSystemStatus(activeSheet.nodes) : null),
+    [activeSheet],
+  );
+
+  // v1.18.5 #38 + v1.22.0 3C：导出当前 React Flow 视图为 PNG（可选右下角叠加系统现状图例）
   // FlowCanvas 通过 onFitViewReady 把 fitView 函数提到这里（仅 mount 时 emit 一次）
   // 截图前先 fitView 让全部节点入框，等 1 帧让 viewport transform 落地后再截
   const fitViewRef = useRef<(() => void) | null>(null);
@@ -612,24 +620,72 @@ export function BusinessFlowVisualization() {
     fitViewRef.current = fitView;
   }, []);
   const [exportingImage, setExportingImage] = useState(false);
-  const handleExportImage = useCallback(async () => {
-    if (exportingImage) return; // 防重复点击
-    const canvasName = project?.name || '画布';
-    setExportingImage(true);
-    try {
-      await exportCanvasAsPng(canvasName, {
-        beforeCapture: async () => {
-          if (fitViewRef.current) fitViewRef.current();
-          // 等 1 帧让 fitView 的 viewport transform 在 DOM 落地
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        },
+  const runExportImage = useCallback(
+    async (withLegend: boolean) => {
+      if (exportingImage) return; // 防重复点击
+      const canvasName = project?.name || '画布';
+      const legendCounts = withLegend ? activeStatusCounts : null;
+      setExportingImage(true);
+      try {
+        await exportCanvasAsPng(canvasName, {
+          legendCounts,
+          beforeCapture: async () => {
+            if (fitViewRef.current) fitViewRef.current();
+            // 等 1 帧让 fitView 的 viewport transform 在 DOM 落地
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          },
+        });
+      } catch (err) {
+        window.alert(`导出图片失败：${err instanceof Error ? err.message : '未知错误'}`);
+      } finally {
+        setExportingImage(false);
+      }
+    },
+    [project?.name, exportingImage, activeStatusCounts],
+  );
+  const handleExportImage = useCallback(() => runExportImage(false), [runExportImage]);
+  const handleExportImageWithLegend = useCallback(() => runExportImage(true), [runExportImage]);
+
+  // v1.22.0 3A：批量系统现状标注轻反馈
+  const handleBatchSystemStatusFeedback = useCallback(
+    (info: {
+      status: SystemStatus | undefined;
+      updatedCount: number;
+      skippedCount: number;
+      eligibleCount: number;
+    }) => {
+      const label = getSystemStatusLabel(info.status);
+      if (info.updatedCount === 0) {
+        toast.show({
+          key: 'batch-system-status',
+          severity: 'info',
+          title: info.status === undefined ? '所选节点均未标注系统现状' : `所选节点已是「${label}」`,
+          durationMs: 2600,
+        });
+        return;
+      }
+      const baseTitle =
+        info.status === undefined
+          ? `已清除 ${info.updatedCount} 个节点的系统现状标注`
+          : `已将 ${info.updatedCount} 个节点标注为「${label}」`;
+      const title =
+        info.skippedCount > 0
+          ? `${baseTitle}（跳过 ${info.skippedCount} 个不可标注节点）`
+          : baseTitle;
+      const detail =
+        info.skippedCount > 0
+          ? '非业务节点、已废弃节点或他人创建的节点不会被批量修改'
+          : undefined;
+      toast.show({
+        key: 'batch-system-status',
+        severity: 'success',
+        title,
+        detail,
+        durationMs: 3200,
       });
-    } catch (err) {
-      window.alert(`导出图片失败：${err instanceof Error ? err.message : '未知错误'}`);
-    } finally {
-      setExportingImage(false);
-    }
-  }, [project?.name, exportingImage]);
+    },
+    [toast],
+  );
 
   // 导入：用户选 JSON 文件 → 上传到 /api/canvases/import → URL 跳到新 canvasId
   //
@@ -988,6 +1044,7 @@ export function BusinessFlowVisualization() {
               onExportServer={handleExportServer}
               onExportLocal={handleExportLocal}
               onExportImage={handleExportImage}
+              onExportImageWithLegend={activeStatusCounts ? handleExportImageWithLegend : undefined}
               exportingImage={exportingImage}
               // 主动复制入口（codex 取舍审 L2 候选 A'）：仅普通用户 + 公共画布 + 已挂接服务端时显示
               // 末尾审 L1：archived public 画布也允许复制——归档画布是只读历史，
@@ -1105,6 +1162,7 @@ export function BusinessFlowVisualization() {
             onDuplicateSheet={readOnly ? undefined : duplicateSheet}
             annotationsBundle={annotationsBundle}
             onFitViewReady={handleFitViewReady}
+            onBatchSystemStatusFeedback={handleBatchSystemStatusFeedback}
           />
         )}
       </div>

@@ -1,5 +1,5 @@
 import { memo, useCallback } from 'react';
-import type { FlowNodeData, NodeUpdateParams, TextFontKey } from '../../types/flow';
+import type { FlowNodeData, NodeUpdateParams, TextAlign, TextFontKey } from '../../types/flow';
 import { Card } from '../ui';
 import type { SelectedElement } from './index';
 
@@ -20,6 +20,12 @@ const FONT_OPTIONS: Array<{ value: TextFontKey; label: string }> = [
 
 const FONT_SIZE_OPTIONS = [14, 18, 24, 32, 48];
 
+const ALIGN_OPTIONS: Array<{ value: TextAlign; label: string }> = [
+  { value: 'left', label: '左对齐' },
+  { value: 'center', label: '居中' },
+  { value: 'right', label: '右对齐' },
+];
+
 const COLOR_OPTIONS = [
   '#000000',
   '#374151',
@@ -32,6 +38,28 @@ const COLOR_OPTIONS = [
   '#9333ea',
   '#db2777',
 ];
+
+const BG_COLOR_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '#f8fafc', label: '浅灰' },
+  { value: '#f0fdfa', label: '浅青' },
+  { value: '#eff6ff', label: '浅蓝' },
+  { value: '#fffbeb', label: '浅黄' },
+  { value: '#fef2f2', label: '浅红' },
+  { value: '#f5f3ff', label: '浅紫' },
+];
+
+const BORDER_COLOR_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '#cbd5e1', label: '浅灰边框' },
+  { value: '#5eead4', label: '青色边框' },
+  { value: '#93c5fd', label: '蓝色边框' },
+  { value: '#fcd34d', label: '琥珀边框' },
+  { value: '#fca5a5', label: '浅红边框' },
+  { value: '#c4b5fd', label: '浅紫边框' },
+];
+
+function safeHexForColorInput(value: string | undefined, fallback: string): string {
+  return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+}
 
 export const TextNodePropertiesPanel = memo(
   ({ selectedElement, onNodeChange, canEdit }: TextNodePropertiesPanelProps) => {
@@ -47,6 +75,9 @@ export const TextNodePropertiesPanel = memo(
     const fontFamily = data.textFontFamily ?? 'heiti';
     const fontSize = data.textFontSize ?? 24;
     const color = data.textColor ?? '#000000';
+    const textAlign = data.textAlign ?? 'left';
+    const bgColor = data.textBackgroundColor;
+    const borderColor = data.textBorderColor;
 
     return (
       <fieldset disabled={!canEdit} className="panel-fieldset">
@@ -60,7 +91,7 @@ export const TextNodePropertiesPanel = memo(
           />
         </Card>
 
-        <Card title="字体与字号">
+        <Card title="字体与排版">
           <div className="panel-form-stack">
             <div className="info-item">
               <span className="info-label">字体</span>
@@ -92,6 +123,23 @@ export const TextNodePropertiesPanel = memo(
                 ))}
               </div>
             </div>
+
+            <div className="info-item">
+              <span className="info-label">对齐方式</span>
+              <div className="text-align-group" role="group" aria-label="文字对齐方式">
+                {ALIGN_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={`text-size-btn ${textAlign === opt.value ? 'active' : ''}`}
+                    aria-pressed={textAlign === opt.value}
+                    onClick={() => update({ textAlign: opt.value })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </Card>
 
@@ -110,10 +158,78 @@ export const TextNodePropertiesPanel = memo(
             ))}
             <input
               type="color"
-              value={color}
+              value={safeHexForColorInput(color, '#000000')}
               onChange={(e) => update({ textColor: e.target.value })}
-              title="自定义颜色"
+              title="自定义文字颜色"
             />
+          </div>
+        </Card>
+
+        <Card title="背景与边框">
+          <div className="panel-form-stack">
+            <div className="info-item">
+              <span className="info-label">浅底背景</span>
+              <div className="text-color-swatches">
+                <button
+                  type="button"
+                  className={`text-color-swatch text-color-swatch--none ${!bgColor ? 'active' : ''}`}
+                  onClick={() => update({ textBackgroundColor: undefined })}
+                  title="透明无背景"
+                  aria-label="背景透明"
+                  aria-pressed={!bgColor}
+                />
+                {BG_COLOR_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={`text-color-swatch ${bgColor === opt.value ? 'active' : ''}`}
+                    onClick={() => update({ textBackgroundColor: opt.value })}
+                    title={`${opt.label} (${opt.value})`}
+                    aria-label={`背景色 ${opt.label}`}
+                    aria-pressed={bgColor === opt.value}
+                    style={{ background: opt.value }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={safeHexForColorInput(bgColor, '#f8fafc')}
+                  onChange={(e) => update({ textBackgroundColor: e.target.value })}
+                  title="自定义背景颜色"
+                />
+              </div>
+            </div>
+
+            <div className="info-item">
+              <span className="info-label">细边框</span>
+              <div className="text-color-swatches">
+                <button
+                  type="button"
+                  className={`text-color-swatch text-color-swatch--none ${!borderColor ? 'active' : ''}`}
+                  onClick={() => update({ textBorderColor: undefined })}
+                  title="无边框"
+                  aria-label="无边框"
+                  aria-pressed={!borderColor}
+                />
+                {BORDER_COLOR_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={`text-color-swatch ${borderColor === opt.value ? 'active' : ''}`}
+                    onClick={() => update({ textBorderColor: opt.value })}
+                    title={`${opt.label} (${opt.value})`}
+                    aria-label={opt.label}
+                    aria-pressed={borderColor === opt.value}
+                    style={{ background: '#ffffff', boxShadow: `inset 0 0 0 3px ${opt.value}` }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={safeHexForColorInput(borderColor, '#cbd5e1')}
+                  onChange={(e) => update({ textBorderColor: e.target.value })}
+                  title="自定义边框颜色"
+                />
+              </div>
+            </div>
           </div>
         </Card>
       </fieldset>

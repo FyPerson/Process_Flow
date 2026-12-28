@@ -778,6 +778,12 @@ select.info-input:disabled {
   gap: 6px;
 }
 
+.text-align-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
 .text-size-btn {
   padding: 5px 10px;
   background: var(--bg-surface, #ffffff);
@@ -811,6 +817,19 @@ select.info-input:disabled {
   border: 1px solid var(--border-strong, #c8d3e0);
   cursor: pointer;
   padding: 0;
+}
+
+.text-color-swatch--none {
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    #ffffff 0%,
+    #ffffff 45%,
+    #ef4444 46%,
+    #ef4444 54%,
+    #ffffff 55%,
+    #ffffff 100%
+  );
 }
 
 .text-color-swatch.active {

@@ -44,4 +44,29 @@ describe('pickTextStyleFields', () => {
     const out = pickTextStyleFields({ textColor: null });
     assert.equal('textColor' in out, true);
   });
+
+  it('3D 新增三字段（textBackgroundColor / textBorderColor / textAlign）同样按 !== undefined 透传', () => {
+    const out = pickTextStyleFields({
+      textBackgroundColor: '#fffbeb',
+      textBorderColor: '#fcd34d',
+      textAlign: 'center',
+      name: 'ignored',
+    });
+    assert.deepEqual(out, {
+      textBackgroundColor: '#fffbeb',
+      textBorderColor: '#fcd34d',
+      textAlign: 'center',
+    });
+
+    const emptyStr = pickTextStyleFields({ textBackgroundColor: '', textBorderColor: '' });
+    assert.equal('textBackgroundColor' in emptyStr, true);
+    assert.equal('textBorderColor' in emptyStr, true);
+
+    const cleared = pickTextStyleFields({
+      textBackgroundColor: undefined,
+      textBorderColor: undefined,
+      textAlign: undefined,
+    });
+    assert.deepEqual(Object.keys(cleared), []);
+  });
 });

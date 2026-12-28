@@ -24,6 +24,9 @@ type Node = {
   textFontFamily?: 'heiti' | 'yahei' | 'kaiti' | 'songti' | 'fangsong';
   textFontSize?: number;
   textColor?: string;
+  textBackgroundColor?: string;
+  textBorderColor?: string;
+  textAlign?: 'left' | 'center' | 'right';
 };
 
 function makeNode(id: string, type: Node['type'] = 'process', overrides: Partial<Node> = {}): Node {
@@ -303,5 +306,48 @@ describe('MultiCanvasProjectSchema text 节点（MVP v1.20.0）', () => {
       ])
     );
     assert.equal(result.success, true);
+  });
+
+  it('8. text 节点带 3D 轻量增强字段（textBackgroundColor / textBorderColor / textAlign）→ schema 通过', () => {
+    const result = MultiCanvasProjectSchema.safeParse(
+      makeProject([
+        makeNode('t1', 'text', {
+          textBackgroundColor: '#fffbeb',
+          textBorderColor: '#fcd34d',
+          textAlign: 'center',
+        }),
+      ])
+    );
+    assert.equal(result.success, true);
+  });
+
+  it('9. text 节点 textAlign 非法值或背景/边框含非法 CSS 值（如 url()）→ schema 拒绝', () => {
+    const badAlign = MultiCanvasProjectSchema.safeParse(
+      makeProject([
+        makeNode('t1', 'text', {
+          textAlign: 'justify' as any,
+        }),
+      ])
+    );
+    assert.equal(badAlign.success, false);
+
+    const cssInject = MultiCanvasProjectSchema.safeParse(
+      makeProject([
+        makeNode('t1', 'text', {
+          textBackgroundColor: 'url(http://172.16.0.1/a)',
+        }),
+      ])
+    );
+    assert.equal(cssInject.success, false);
+
+    const emptyAllowed = MultiCanvasProjectSchema.safeParse(
+      makeProject([
+        makeNode('t1', 'text', {
+          textBackgroundColor: '',
+          textBorderColor: '',
+        }),
+      ])
+    );
+    assert.equal(emptyAllowed.success, true);
   });
 });

@@ -63,3 +63,100 @@
   background: var(--accent-soft, #e7f6f8);
   transform: translateY(1px);
 }
+
+.alignment-status-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 5px);
+  background: transparent;
+  color: var(--text-primary, #182230);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.alignment-status-trigger:hover,
+.alignment-status-trigger.active {
+  background: var(--accent-soft, #e7f6f8);
+  border-color: var(--accent-border, #9fd8df);
+  color: var(--accent, #0f7f8d);
+}
+
+.alignment-status-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-muted, #eef2f6);
+  color: var(--text-secondary, #475467);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.alignment-status-trigger:hover .alignment-status-count,
+.alignment-status-trigger.active .alignment-status-count {
+  background: rgba(15, 127, 141, 0.14);
+  color: var(--accent, #0f7f8d);
+}
+
+.alignment-status-caret {
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.alignment-status-popover {
+  min-width: 184px;
+  padding: 5px;
+  background: rgba(255, 255, 255, 0.98);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--shadow-lg, 0 12px 28px rgba(16, 24, 40, 0.12));
+}
+
+.alignment-status-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alignment-status-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-xs, 5px);
+  background: transparent;
+  color: var(--text-primary, #182230);
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.alignment-status-item:hover {
+  background: var(--accent-soft, #e7f6f8);
+  color: var(--accent, #0f7f8d);
+}
+
+.alignment-status-swatch {
+  width: 12px;
+  height: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  background: #ffffff;
+  flex-shrink: 0;
+}

@@ -43,6 +43,8 @@ export interface SaveStatusProps {
   onExportLocal?: () => void;
   /** v1.18.5 #38：导出当前 React Flow 视图为 PNG。caller 负责 fitView */
   onExportImage?: () => void;
+  /** v1.22.0 3C：导出当前视图为 PNG（右下角叠加系统现状图例）；当前页无系统现状标注时不传 */
+  onExportImageWithLegend?: () => void;
   /** v1.18.5 #38：导出图片是否进行中（loading 反馈，disable 按钮 + 文案改"正在生成..."） */
   exportingImage?: boolean;
   // 阶段 4 P4D：草稿自动保存状态（由 useDraftAutosave 提供）
@@ -127,6 +129,7 @@ function ExportDropdown({
   label,
   title,
   onExportImage,
+  onExportImageWithLegend,
   onExportJson,
   jsonLabel,
   jsonTitle,
@@ -135,6 +138,7 @@ function ExportDropdown({
   label: string;
   title: string;
   onExportImage?: () => void;
+  onExportImageWithLegend?: () => void;
   onExportJson?: () => void;
   jsonLabel: string;
   jsonTitle: string;
@@ -142,8 +146,16 @@ function ExportDropdown({
 }) {
   const [open, setOpen] = useState(false);
 
-  // 单项退化：只有 image 没有 json → 直接当单按钮，不展开
-  if (onExportImage && !onExportJson) {
+  const actionCount =
+    (onExportImage ? 1 : 0) +
+    (onExportImageWithLegend ? 1 : 0) +
+    (onExportJson ? 1 : 0);
+
+  // 都没有 → 不渲染
+  if (actionCount === 0) return null;
+
+  // 单项退化：只有普通 PNG → 直接当单按钮，不展开
+  if (actionCount === 1 && onExportImage) {
     return (
       <button
         type="button"
@@ -157,7 +169,7 @@ function ExportDropdown({
     );
   }
   // 单项退化：只有 json 没有 image → 直接当单按钮（保留旧行为兜底）
-  if (!onExportImage && onExportJson) {
+  if (actionCount === 1 && onExportJson) {
     return (
       <button
         type="button"
@@ -169,8 +181,6 @@ function ExportDropdown({
       </button>
     );
   }
-  // 都没有 → 不渲染
-  if (!onExportImage && !onExportJson) return null;
 
   return (
     <Popover
@@ -206,6 +216,21 @@ function ExportDropdown({
             role="menuitem"
           >
             {exportingImage ? '⏳ 正在生成图片…' : '📷 导出 PNG 图片'}
+          </button>
+        )}
+        {onExportImageWithLegend && (
+          <button
+            type="button"
+            className="save-status__dropdown-item"
+            onClick={() => {
+              setOpen(false);
+              onExportImageWithLegend();
+            }}
+            disabled={exportingImage}
+            role="menuitem"
+            title="导出 PNG 并在右下角附带系统现状统计图例"
+          >
+            {exportingImage ? '⏳ 正在生成图片…' : '🏷️ 导出 PNG（含图例）'}
           </button>
         )}
         {onExportJson && (
@@ -244,6 +269,7 @@ export function SaveStatus(props: SaveStatusProps) {
     onExportServer,
     onExportLocal,
     onExportImage,
+    onExportImageWithLegend,
     exportingImage,
     draftStatus,
     draftSavedAt,
@@ -280,6 +306,7 @@ export function SaveStatus(props: SaveStatusProps) {
       label="导出"
       title="导出当前画布"
       onExportImage={onExportImage}
+      onExportImageWithLegend={onExportImageWithLegend}
       onExportJson={readOnly ? undefined : onExportServer}
       jsonLabel="📋 导出 JSON"
       jsonTitle="下载当前画布的服务端 JSON 副本"
@@ -295,6 +322,7 @@ export function SaveStatus(props: SaveStatusProps) {
       label="导出本地副本"
       title="下载当前内存版本（含未保存改动）"
       onExportImage={onExportImage}
+      onExportImageWithLegend={onExportImageWithLegend}
       onExportJson={onExportLocal}
       jsonLabel="📋 导出本地 JSON"
       jsonTitle="下载当前内存中的本地版本（含未保存改动）作为备份"

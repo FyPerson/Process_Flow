@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import {
   laneExportFrame,
   resolveLanePngOptions,
+  computeLegendOverlayLayout,
   safeFilename,
   formatExportTimestamp,
   buildExportFilename,
@@ -170,4 +171,29 @@ test('R1: 非泳道画布在 zoom=0.2 下不触发 laneExportFrame', () => {
     ratio: 1.5,
   });
   assert.deepEqual(opts, {});
+});
+
+test('3C: buildExportFilename 支持 withLegend 附带「-含图例」后缀且不影响默认文件名', () => {
+  const plain = buildExportFilename('业务盘点', 'png');
+  const withLegend = buildExportFilename('业务盘点', 'png', { withLegend: true });
+  assert.match(plain, /^业务盘点-\d{8}-\d{4}\.png$/);
+  assert.match(withLegend, /^业务盘点-含图例-\d{8}-\d{4}\.png$/);
+});
+
+test('3C/R4: computeLegendOverlayLayout 在底部独立扩展图例条，不遮挡原画布区域', () => {
+  const cases = [
+    { w: 1920, h: 1080, ratio: 1.5 },
+    { w: 400, h: 260, ratio: 1.5 },
+    { w: 3600, h: 4800, ratio: 1.5 },
+  ];
+  for (const { w, h, ratio } of cases) {
+    const layout = computeLegendOverlayLayout(w, h, ratio);
+    assert.ok(layout.width > 0 && layout.height > 0);
+    assert.ok(layout.footerHeight > layout.height);
+    assert.equal(layout.canvasHeight, h + layout.footerHeight);
+    assert.ok(layout.canvasWidth >= w);
+    assert.ok(layout.x >= 0 && layout.y >= h, `legend y=${layout.y} must be below diagram h=${h}`);
+    assert.ok(layout.x + layout.width <= layout.canvasWidth);
+    assert.ok(layout.y + layout.height <= layout.canvasHeight);
+  }
 });

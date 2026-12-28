@@ -10,15 +10,18 @@
 // - textColor: ""（空字符串）是合法值，必须原样保留
 // - 值为 undefined 时不写键（与落库 JSON 语义一致，也让 deepEqualStorage 不产生假差异）
 
-import type { TextFontKey } from '../types/flow';
+import type { TextAlign, TextFontKey } from '../types/flow';
 
 export interface TextStyleFields {
   textFontFamily?: TextFontKey;
   textFontSize?: number;
   textColor?: string;
+  textBackgroundColor?: string;
+  textBorderColor?: string;
+  textAlign?: TextAlign;
 }
 
-/** 从 data（React Flow 节点 data 或 storage 节点）里取出文本框三字段；未设置的字段不产生键 */
+/** 从 data（React Flow 节点 data 或 storage 节点）里取出文本框样式字段；未设置的字段不产生键 */
 export function pickTextStyleFields(
   data: Record<string, unknown> | undefined | null,
 ): TextStyleFields {
@@ -32,6 +35,15 @@ export function pickTextStyleFields(
   }
   if (data.textColor !== undefined) {
     out.textColor = data.textColor as string;
+  }
+  if (data.textBackgroundColor !== undefined) {
+    out.textBackgroundColor = data.textBackgroundColor as string;
+  }
+  if (data.textBorderColor !== undefined) {
+    out.textBorderColor = data.textBorderColor as string;
+  }
+  if (data.textAlign !== undefined) {
+    out.textAlign = data.textAlign as TextAlign;
   }
   return out;
 }

@@ -1,4 +1,4 @@
-import { memo, useMemo, CSSProperties } from 'react';
+import { memo, useContext, useMemo, CSSProperties } from 'react';
 import {
   Handle,
   NodeProps,
@@ -11,6 +11,7 @@ import {
 import { FlowNodeData, TextFontKey } from '../../types/flow';
 import { useAuth } from '../../auth/AuthContext';
 import { applyTextResize, canResizeText } from './applyTextResize';
+import { SystemStatusFilterContext } from '../FlowCanvas/systemStatusFilterContext';
 
 interface TextNodeProps extends NodeProps {
   style?: CSSProperties;
@@ -64,25 +65,32 @@ export const TextNode = memo(({ id, data, selected }: TextNodeProps) => {
   const { user, readOnly: guest } = useAuth();
   const { setNodes } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
+  const activeStatusFilter = useContext(SystemStatusFilterContext);
 
   const fontFamily = FONT_FAMILY_MAP[nodeData.textFontFamily ?? DEFAULT_FONT];
   const fontSize = nodeData.textFontSize ?? DEFAULT_FONT_SIZE;
   const color = nodeData.textColor ?? DEFAULT_COLOR;
+  const bgColor = nodeData.textBackgroundColor || '';
+  const borderColor = nodeData.textBorderColor || '';
+  const textAlign = nodeData.textAlign ?? 'left';
 
   const text = nodeData.name || '请输入说明文字';
 
   const canEdit = canResizeText(nodeData, user, !guest);
 
-  const wrapperStyle = useMemo<CSSProperties>(
-    () => ({
+  const wrapperStyle = useMemo<CSSProperties>(() => {
+    const hasBoxChrome = Boolean(bgColor || borderColor);
+    return {
       width: '100%',
       height: '100%',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'flex-start',
-      padding: '4px 8px',
+      padding: hasBoxChrome ? '6px 10px' : '4px 8px',
       boxSizing: 'border-box',
-      background: 'transparent',
+      backgroundColor: bgColor || 'transparent',
+      border: borderColor ? `1px solid ${borderColor}` : 'none',
+      borderRadius: hasBoxChrome ? '6px' : undefined,
       // 选中时显示虚线轮廓，便于区分纯展示节点已被选中
       outline: selected ? '1px dashed #6366f1' : 'none',
       outlineOffset: 2,
@@ -91,19 +99,19 @@ export const TextNode = memo(({ id, data, selected }: TextNodeProps) => {
       userSelect: 'none',
       whiteSpace: 'pre-wrap',
       wordBreak: 'break-word',
-    }),
-    [selected, canEdit]
-  );
+    };
+  }, [selected, canEdit, bgColor, borderColor]);
 
   const textStyle = useMemo<CSSProperties>(
     () => ({
       fontFamily,
       fontSize: `${fontSize}px`,
       color,
+      textAlign,
       lineHeight: 1.4,
       width: '100%',
     }),
-    [fontFamily, fontSize, color]
+    [fontFamily, fontSize, color, textAlign]
   );
 
   // 写回 style.width/height（保存链路读 style，见 applyTextResize.ts 注释）
@@ -137,7 +145,10 @@ export const TextNode = memo(({ id, data, selected }: TextNodeProps) => {
           style={HIDDEN_HANDLE_STYLE}
         />
       ))}
-      <div style={wrapperStyle} className="text-node-wrapper">
+      <div
+        style={wrapperStyle}
+        className={`text-node-wrapper${activeStatusFilter ? ' status-filter-dim' : ''}`}
+      >
         <span style={textStyle}>{text}</span>
       </div>
     </>

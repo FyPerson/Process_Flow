@@ -35,6 +35,9 @@ const NodeTypeSchema = z.enum([
 
 // 文本框节点字体 key（与 src/types/flow.ts TextFontKey 对齐）
 const TextFontKeySchema = z.enum(['heiti', 'yahei', 'kaiti', 'songti', 'fangsong']);
+const TextAlignSchema = z.enum(['left', 'center', 'right']);
+// R6：新颜色字段仅接受空字符串或标准十六进制颜色，拒绝 CSS url(...) 等非颜色输入
+const SafeHexColorSchema = z.string().regex(/^$|^#[0-9a-fA-F]{3,8}$/);
 
 // 数据库表字段（DatabaseField）
 const DatabaseFieldSchema = z
@@ -143,12 +146,15 @@ const NodeSchema = z
     deprecated_by: z.number().int().nullable().optional(),
     deprecated_at: z.number().int().nullable().optional(),
     deprecated_by_username: z.string().max(64).nullable().optional(),
-    // 文本框节点专用字段（type='text'，MVP v1.20.0）
+    // 文本框节点专用字段（type='text'，MVP v1.20.0 + v1.22.0 轻量增强）
     // schema 不强制 type='text' 才允许传（避免跨字段校验复杂度）；
     // 其他 type 传了也不影响渲染（CustomNode 不读这些字段）
     textFontFamily: TextFontKeySchema.optional(),
     textFontSize: z.number().int().positive().max(200).optional(),
     textColor: z.string().max(32).optional(),
+    textBackgroundColor: SafeHexColorSchema.optional(),
+    textBorderColor: SafeHexColorSchema.optional(),
+    textAlign: TextAlignSchema.optional(),
   })
   .strict();
 

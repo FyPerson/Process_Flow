@@ -4,7 +4,16 @@ import type { Node } from '@xyflow/react';
 import type { UserPublic } from '../auth/api.ts';
 import type { FlowNodeData, NodeType, SystemStatus } from '../types/flow.ts';
 import { hasCommittedEdit } from '../hooks/laneInteractions.ts';
-import { applySystemStatus, countSystemStatus, SYSTEM_STATUS_COLORS } from './systemStatus.ts';
+import {
+  applyBatchSystemStatus,
+  applySystemStatus,
+  canBatchSetSystemStatus,
+  countStorageSystemStatus,
+  countSystemStatus,
+  getBatchSystemStatusEligibleNodes,
+  matchesSystemStatusFilter,
+  SYSTEM_STATUS_COLORS,
+} from './systemStatus.ts';
 
 const author: UserPublic = { id: 1, username: 'author', nickname: 'author', role: 'user' };
 const other: UserPublic = { ...author, id: 2, username: 'other' };
@@ -110,4 +119,127 @@ it('无效状态仍计入母集，拒绝和同值更新不写历史，单次改�
   assert.equal(hasCommittedEdit(before, next, 'decision'), false, '只处理当前操作目标');
   assert.equal(hasCommittedEdit(before, next, 'process'), true);
   assert.equal(hasCommittedEdit(next, next, 'process'), false);
+});
+
+describe('3A 多选批量系统现状标注', () => {
+  function selectedExample(
+    id: string,
+    type: NodeType,
+    opts?: { status?: SystemStatus; creatorId?: number; deprecated?: boolean; selected?: boolean; hidden?: boolean },
+  ): Node<FlowNodeData> {
+    return {
+      id,
+      type: type === 'group' ? 'group' : type === 'text' ? 'text' : type === 'lane' ? 'lane' : 'custom',
+      selected: opts?.selected ?? true,
+      hidden: opts?.hidden,
+      position: { x: 0, y: 0 },
+      data: {
+        id,
+        type,
+        name: id,
+        creator_id: opts?.creatorId ?? author.id,
+        expandable: false,
+        backgroundColor: '#fef9c3',
+        ...(opts?.status ? { systemStatus: opts.status } : {}),
+        ...(opts?.deprecated ? { is_deprecated: true } : {}),
+      },
+      style: { backgroundColor: '#ffffff' },
+    };
+  }
+
+  it('单选不显示批量标注；多选且至少 1 个可编辑业务节点时才显示；只读画布始终隐藏', () => {
+    const single = [selectedExample('n1', 'process')];
+    assert.equal(canBatchSetSystemStatus(single, author, true), false);
+
+    const multi = [selectedExample('n1', 'process'), selectedExample('n2', 'decision')];
+    assert.equal(canBatchSetSystemStatus(multi, author, true), true);
+    assert.equal(canBatchSetSystemStatus(multi, author, false), false);
+    assert.equal(canBatchSetSystemStatus(multi, other, true), false);
+    assert.equal(canBatchSetSystemStatus(multi, admin, true), true);
+
+    const nonBusiness = [selectedExample('t1', 'terminator'), selectedExample('tx1', 'text')];
+    assert.equal(canBatchSetSystemStatus(nonBusiness, admin, true), false);
+  });
+
+  it('批量标注只改可编辑未废弃业务节点，跳过非作者/废弃/非业务/隐藏节点，保留原有底色和样式', () => {
+    const nodes = [
+      selectedExample('n1', 'process'),
+      selectedExample('n2', 'decision', { status: 'absent' }),
+      selectedExample('n3_other', 'process', { creatorId: other.id }),
+      selectedExample('n4_dep', 'data', { deprecated: true }),
+      selectedExample('n5_term', 'terminator'),
+      selectedExample('n6_text', 'text'),
+      selectedExample('n7_unselected', 'process', { selected: false }),
+      selectedExample('n8_hidden', 'process', { hidden: true }),
+    ];
+
+    assert.deepEqual(
+      getBatchSystemStatusEligibleNodes(nodes, author, true).map((n) => n.id),
+      ['n1', 'n2'],
+    );
+
+    const res = applyBatchSystemStatus(nodes, 'present', author, true);
+    assert.equal(res.eligibleCount, 2);
+    assert.equal(res.updatedCount, 2);
+    assert.equal(res.skippedCount, 4); // n3_other, n4_dep, n5_term, n6_text
+    assert.equal(res.nodes[0].data.systemStatus, 'present');
+    assert.equal(res.nodes[1].data.systemStatus, 'present');
+    assert.equal(res.nodes[0].data.backgroundColor, '#fef9c3');
+    assert.equal(res.nodes[0].style, nodes[0].style);
+    assert.equal(res.nodes[2].data.systemStatus, undefined);
+    assert.equal(res.nodes[3].data.systemStatus, undefined);
+    assert.equal(res.nodes[4].data.systemStatus, undefined);
+    assert.equal(res.nodes[6].data.systemStatus, undefined);
+    assert.equal(res.nodes[7].data.systemStatus, undefined);
+
+    // 重复设为同一状态：不产生新数组（避免多余 undo 历史与 dirty）
+    const repeat = applyBatchSystemStatus(res.nodes, 'present', author, true);
+    assert.equal(repeat.nodes, res.nodes);
+    assert.equal(repeat.updatedCount, 0);
+    assert.equal(repeat.eligibleCount, 2);
+
+    // 批量清除标注
+    const cleared = applyBatchSystemStatus(res.nodes, undefined, author, true);
+    assert.equal(cleared.updatedCount, 2);
+    assert.equal('systemStatus' in cleared.nodes[0].data, false);
+    assert.equal('systemStatus' in cleared.nodes[1].data, false);
+  });
+
+  it('非法状态值被 fail-closed 拒绝，返回原引用', () => {
+    const nodes = [selectedExample('n1', 'process'), selectedExample('n2', 'data')];
+    const res = applyBatchSystemStatus(nodes, 'invalid' as SystemStatus, admin, true);
+    assert.equal(res.nodes, nodes);
+    assert.equal(res.updatedCount, 0);
+  });
+});
+
+describe('3B 系统现状筛选匹配与存储态统计', () => {
+  it('matchesSystemStatusFilter 仅匹配未废弃业务节点', () => {
+    const p = example('process', 'present');
+    const u = example('data');
+    const dep = example('process', 'present');
+    dep.data.is_deprecated = true;
+    const term = example('terminator', 'present');
+
+    assert.equal(matchesSystemStatusFilter(p, 'present'), true);
+    assert.equal(matchesSystemStatusFilter(p, 'absent'), false);
+    assert.equal(matchesSystemStatusFilter(u, 'unmarked'), true);
+    assert.equal(matchesSystemStatusFilter(dep, 'present'), false);
+    assert.equal(matchesSystemStatusFilter(term, 'present'), false);
+  });
+
+  it('countStorageSystemStatus 与 countSystemStatus 口径一致', () => {
+    assert.equal(countStorageSystemStatus([{ type: 'process' }, { type: 'text' }]), null);
+    assert.deepEqual(
+      countStorageSystemStatus([
+        { type: 'process', systemStatus: 'present' },
+        { type: 'decision', systemStatus: 'absent' },
+        { type: 'data', systemStatus: 'trace' },
+        { type: 'subprocess' },
+        { type: 'process', systemStatus: 'present', is_deprecated: true },
+        { type: 'terminator', systemStatus: 'present' },
+      ]),
+      { present: 1, absent: 1, trace: 1, unmarked: 1 },
+    );
+  });
 });

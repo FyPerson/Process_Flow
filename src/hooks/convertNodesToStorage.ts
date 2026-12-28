@@ -38,10 +38,13 @@ export interface StorageNode {
   creator_id?: number;
   creator_username?: string;
   is_deprecated?: boolean;
-  // 文本框三字段（S0）：所有分支经 pickTextStyleFields 原样透传，未设置时不产生键
+  // 文本框样式字段（所有分支经 pickTextStyleFields 原样透传，未设置时不产生键）
   textFontFamily?: 'heiti' | 'yahei' | 'kaiti' | 'songti' | 'fangsong';
   textFontSize?: number;
   textColor?: string;
+  textBackgroundColor?: string;
+  textBorderColor?: string;
+  textAlign?: 'left' | 'center' | 'right';
 }
 
 // 过滤保存时不需要的字段

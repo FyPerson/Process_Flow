@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState, useMemo, useEffect } from 'react';
+import React, { useCallback, useContext, useRef, useState, useMemo, useEffect } from 'react';
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -10,6 +10,9 @@ import {
   type ReactFlowState,
   Position,
 } from '@xyflow/react';
+import { matchesSystemStatusFilterData } from '../../utils/systemStatus';
+import { SystemStatusFilterContext } from '../FlowCanvas/systemStatusFilterContext';
+import type { FlowNodeData } from '../../types/flow';
 import './styles.css';
 
 // 这个组件将替代默认的 Edge
@@ -48,6 +51,15 @@ export default function DraggableEdge({
     );
   });
 
+  const activeStatusFilter = useContext(SystemStatusFilterContext);
+  const isDimmedByStatusFilter = useStore((state: ReactFlowState) => {
+    if (!activeStatusFilter) return false;
+    const s = state.nodeLookup.get(source);
+    const t = state.nodeLookup.get(target);
+    const sMatch = matchesSystemStatusFilterData(s?.data as FlowNodeData | undefined, activeStatusFilter);
+    const tMatch = matchesSystemStatusFilterData(t?.data as FlowNodeData | undefined, activeStatusFilter);
+    return !sMatch && !tMatch;
+  });
   // 从 React Flow 获取完整的 edge 对象，确保获取到 labelStyle 和 labelBgStyle
   // React Flow 可能不会自动将 labelStyle 和 labelBgStyle 作为 props 传递
   // 每次渲染时都获取最新的 edge 对象
@@ -389,12 +401,19 @@ export default function DraggableEdge({
     ...(hasDeprecatedEndpoint && (isSelected || isHovered) ? { opacity: 0.75 } : {}),
   };
 
+  const edgeGroupClassName = [
+    hasOnlyStartMarker ? 'edge-reverse-animation' : '',
+    isDimmedByStatusFilter ? 'status-filter-edge-dim' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <g
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onMouseDown={onMouseDown}
-      className={hasOnlyStartMarker ? 'edge-reverse-animation' : ''}
+      className={edgeGroupClassName}
     >
       {/* 实际显示的连线，传入 markerStart 和 markerEnd */}
       <BaseEdge path={edgePath} markerEnd={markerEnd} markerStart={markerStart} style={edgeStyle} />
@@ -415,7 +434,7 @@ export default function DraggableEdge({
               ...(hasDeprecatedEndpoint && !isSelected && !isHovered ? { opacity: 0.45 } : {}),
               ...(hasDeprecatedEndpoint && (isSelected || isHovered) ? { opacity: 0.85 } : {}),
             }}
-            className="nodrag nopan edge-label"
+            className={`nodrag nopan edge-label${isDimmedByStatusFilter ? ' status-filter-edge-dim' : ''}`}
           >
             {label}
           </div>
