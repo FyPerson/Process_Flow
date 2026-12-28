@@ -1,0 +1,253 @@
+/* 游客草稿沙箱 /draft 样式 —— 与 v1.21.0 亮洁专业工作台（design-tokens.css）统一
+   注：仅消费全局 :root Design Tokens，不导入任何主应用组件，严守 draft-sandbox-guards 隔离边界 */
+
+.draft-sandbox-page {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-app, #f4f7fb);
+  color: var(--text-primary, #182230);
+  font-family: var(--font-sans);
+}
+
+/* === 顶栏（与主工作台 52px 亮洁顶栏同高同质感） === */
+.draft-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 16px;
+  min-height: var(--header-h, 52px);
+  background: var(--bg-surface, #ffffff);
+  border-bottom: 1px solid var(--border, #dde5ee);
+  flex: none;
+  box-sizing: border-box;
+}
+
+.draft-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.draft-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.draft-brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--accent, #0f7f8d);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-sm);
+}
+
+.draft-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary, #182230);
+  white-space: nowrap;
+}
+
+.draft-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.draft-badge--notice {
+  background: var(--warning-bg, #fffbeb);
+  border: 1px solid var(--warning-border, #fde68a);
+  color: var(--warning, #b45309);
+}
+
+.draft-badge--capacity {
+  background: var(--warning-bg, #fffbeb);
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.draft-badge--error {
+  background: var(--danger-bg, #fef2f2);
+  border: 1px solid var(--danger-border, #fecaca);
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.draft-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.draft-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm, 8px);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.draft-btn--primary {
+  background: var(--accent, #0f7f8d);
+  border: 1px solid var(--accent, #0f7f8d);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.draft-btn--primary:hover:not(:disabled) {
+  background: var(--accent-hover, #0c6a76);
+  border-color: var(--accent-hover, #0c6a76);
+}
+
+.draft-btn--primary:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.draft-btn--secondary {
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border, #dde5ee);
+  color: var(--text-secondary, #475467);
+}
+
+.draft-btn--secondary:hover {
+  background: var(--bg-surface-hover, #f1f5f9);
+  border-color: var(--border-strong, #c8d3e0);
+  color: var(--text-primary, #182230);
+}
+
+/* === 主体：左侧亮洁工具栏 + 亮洁画布 === */
+.draft-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.draft-toolbar {
+  width: 96px;
+  background: var(--bg-surface, #ffffff);
+  border-right: 1px solid var(--border, #dde5ee);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.draft-toolbar-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #667085);
+  text-align: center;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+  user-select: none;
+}
+
+.draft-tool-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 6px;
+  background: var(--bg-surface-soft, #f8fafc);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-sm, 8px);
+  color: var(--text-primary, #182230);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.draft-tool-btn:hover {
+  background: var(--accent-soft, #e7f6f8);
+  border-color: var(--accent-border, #9fd8df);
+  color: var(--accent, #0f7f8d);
+  box-shadow: var(--shadow-sm);
+}
+
+.draft-tool-btn:active {
+  background: var(--accent-soft, #e7f6f8);
+}
+
+.draft-tool-icon {
+  font-size: 17px;
+  line-height: 1.1;
+}
+
+.draft-toolbar-tips {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft, #ebf0f5);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-muted, #667085);
+  text-align: center;
+  user-select: none;
+}
+
+.draft-canvas-wrap {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-canvas, #f6f9fc);
+}
+
+/* 亮洁化 React Flow 默认 Controls，与主工作台风格统一 */
+.draft-canvas-wrap .react-flow__controls {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border, #dde5ee);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.draft-canvas-wrap .react-flow__controls-button {
+  background: transparent;
+  border-bottom: 1px solid var(--border-soft, #ebf0f5);
+  color: var(--text-secondary, #475467);
+  fill: var(--text-secondary, #475467);
+}
+
+.draft-canvas-wrap .react-flow__controls-button:hover {
+  background: var(--bg-surface-hover, #f1f5f9);
+  color: var(--accent, #0f7f8d);
+  fill: var(--accent, #0f7f8d);
+}
+
+.draft-canvas-wrap .react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+
+/* 节点选中态柔和 Teal 强调（导出期间屏蔽，避免把编辑态光晕带入 PNG） */
+.draft-canvas-wrap:not(.is-exporting) .react-flow__node.selected {
+  filter: drop-shadow(0 0 6px rgba(15, 127, 141, 0.35));
+}

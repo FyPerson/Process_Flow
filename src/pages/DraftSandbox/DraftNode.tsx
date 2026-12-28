@@ -37,7 +37,7 @@ const DIAMOND_SIZE = 100; // 决策节点正方形容器，clip-path 切成菱�
 const HANDLE_STYLE: React.CSSProperties = {
   width: 8,
   height: 8,
-  background: '#3b82f6',
+  background: '#0f7f8d',
   border: '2px solid #ffffff',
   borderRadius: '50%',
 };

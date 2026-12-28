@@ -20,6 +20,7 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { useAdminCanvases } from '../../hooks/useAdminCanvases';
 import type { ApiError, CanvasListItem, PatchCanvasInput } from '../../api/canvases';
+import { AdminDialog } from './AdminDialog';
 
 type EditingState = {
   canvas: CanvasListItem;
@@ -60,8 +61,11 @@ export function CanvasesTab() {
   const [rowError, setRowError] = useState<{ id: number; message: string } | null>(null);
   const [rowSubmitting, setRowSubmitting] = useState<RowSubmittingState>(null);
 
-  // ========== dialog open/close helpers（codex 04-审 medium #1：清错误状态） ==========
+  // ========== dialog open/close helpers（codex 04-审 medium #1：清错误状态；R2：互斥打开） ==========
   const openEditing = useCallback((canvas: CanvasListItem) => {
+    setPublishing(null);
+    setPublishError(null);
+    setViewing(null);
     setEditError(null);
     setEditing({
       canvas,
@@ -77,6 +81,9 @@ export function CanvasesTab() {
   }, []);
 
   const openPublishing = useCallback((canvas: CanvasListItem) => {
+    setEditing(null);
+    setEditError(null);
+    setViewing(null);
     setPublishError(null);
     setPublishing({ canvas, note: '' });
   }, []);
@@ -87,6 +94,10 @@ export function CanvasesTab() {
   }, []);
 
   const openViewing = useCallback((canvas: CanvasListItem) => {
+    setEditing(null);
+    setEditError(null);
+    setPublishing(null);
+    setPublishError(null);
     setViewing({ canvas });
   }, []);
 
@@ -227,10 +238,11 @@ export function CanvasesTab() {
           </div>
         )}
         <div className="users-tab-hint">
-          注：本视图只列出**未归档**画布。已归档需要 SQL 直接查 db。
+          注：本视图只列出<strong>未归档</strong>画布。已归档需要 SQL 直接查 db。
           归档动作不可逆 UI（恢复需 ssh + SQL）。
-          public 画布的"最近一次发布"信息以"最近一次发布动作"为准——重复 publish 会覆盖说明。
+          public 画布的“最近一次发布”信息以“最近一次发布动作”为准——重复 publish 会覆盖说明。
         </div>
+        <div className="users-table-wrap">
         <table className="users-table">
           <thead>
             <tr>
@@ -267,7 +279,7 @@ export function CanvasesTab() {
                         target="_blank"
                         rel="noopener noreferrer"
                         title="新窗口打开此画布"
-                        style={{ color: '#60a5fa', textDecoration: 'none' }}
+                        className="canvas-name-link"
                       >
                         {c.name}
                       </a>
@@ -298,40 +310,43 @@ export function CanvasesTab() {
                       )}
                     </td>
                     <td>{c.owner_id ?? '—'}</td>
-                    <td>{formatDate(c.updated_at)}</td>
-                    <td className="users-row-actions">
-                      <button type="button" onClick={() => openEditing(c)}>
-                        编辑
-                      </button>
-                      {c.visibility === 'private' ? (
+                    <td className="users-date-cell">{formatDate(c.updated_at)}</td>
+                    <td>
+                      <div className="users-row-actions">
+                        <button type="button" onClick={() => openEditing(c)}>
+                          编辑
+                        </button>
+                        {c.visibility === 'private' ? (
+                          <button
+                            type="button"
+                            className="users-action-primary"
+                            onClick={() => openPublishing(c)}
+                            title="将 private 画布发布为 public（必填发布说明）"
+                          >
+                            发布
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleUnpublish(c)}
+                            disabled={isUnpublishing}
+                            title="将 public 画布撤回为 private（保留发布历史）"
+                          >
+                            {isUnpublishing ? '撤回中…' : '撤回'}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => openPublishing(c)}
-                          title="将 private 画布发布为 public（必填发布说明）"
+                          className="users-action-danger"
+                          onClick={() => void handleArchive(c)}
+                          disabled={isArchiving}
                         >
-                          发布
+                          {isArchiving ? '归档中…' : '归档'}
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void handleUnpublish(c)}
-                          disabled={isUnpublishing}
-                          title="将 public 画布撤回为 private（保留发布历史）"
-                        >
-                          {isUnpublishing ? '撤回中…' : '撤回'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="users-action-danger"
-                        onClick={() => void handleArchive(c)}
-                        disabled={isArchiving}
-                      >
-                        {isArchiving ? '归档中…' : '归档'}
-                      </button>
-                      {rowErr && (
-                        <div className="users-tab-error users-row-error">{rowErr}</div>
-                      )}
+                        {rowErr && (
+                          <div className="users-tab-error users-row-error">{rowErr}</div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -339,15 +354,18 @@ export function CanvasesTab() {
             )}
           </tbody>
         </table>
+        </div>
       </section>
 
       {/* === 编辑元信息 dialog === */}
-      {editing && (
-        <div
-          className="users-dialog-backdrop"
-          onClick={() => !editSubmitting && closeEditing()}
-        >
-          <div className="users-dialog" onClick={(e) => e.stopPropagation()}>
+      <AdminDialog
+        open={editing !== null}
+        ariaLabel={editing ? `编辑画布 #${editing.canvas.id}` : '编辑画布'}
+        canClose={!editSubmitting}
+        onClose={closeEditing}
+      >
+        {editing && (
+          <>
             <h3>编辑画布 #{editing.canvas.id}</h3>
             <form onSubmit={handleSaveEdit}>
               <label className="canvas-edit-label">画布名</label>
@@ -389,30 +407,37 @@ export function CanvasesTab() {
               <div className="users-dialog-actions">
                 <button
                   type="button"
+                  className="users-dialog-btn"
                   onClick={closeEditing}
                   disabled={editSubmitting}
                 >
                   取消
                 </button>
-                <button type="submit" disabled={editSubmitting}>
+                <button
+                  type="submit"
+                  className="users-dialog-btn users-dialog-btn--primary"
+                  disabled={editSubmitting}
+                >
                   {editSubmitting ? '保存中…' : '保存'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AdminDialog>
 
       {/* === P3G 发布 dialog === */}
-      {publishing && (
-        <div
-          className="users-dialog-backdrop"
-          onClick={() => !publishSubmitting && closePublishing()}
-        >
-          <div className="users-dialog" onClick={(e) => e.stopPropagation()}>
+      <AdminDialog
+        open={publishing !== null}
+        ariaLabel={publishing ? `发布画布 #${publishing.canvas.id}` : '发布画布'}
+        canClose={!publishSubmitting}
+        onClose={closePublishing}
+      >
+        {publishing && (
+          <>
             <h3>发布画布 #{publishing.canvas.id}</h3>
             <form onSubmit={handlePublishSubmit}>
-              <p style={{ margin: '0 0 12px', fontSize: 13, color: '#94a3b8' }}>
+              <p className="canvas-dialog-desc">
                 将「{publishing.canvas.name}」由 private 发布为 public。
                 <br />
                 所有登录用户都能看到并编辑这个画布。
@@ -420,8 +445,8 @@ export function CanvasesTab() {
                 发布后游客不可见（is_public_to_guest 默认置 0；如需游客可见，发布后单独编辑）。
               </p>
               <label className="canvas-edit-label">
-                发布说明 <span style={{ color: '#ef4444' }}>*</span>
-                <span style={{ color: '#64748b', marginLeft: 8, fontWeight: 400 }}>
+                发布说明 <span className="canvas-edit-required">*</span>
+                <span className="canvas-edit-hint">
                   （1-500 字，会显示在公开画布列表）
                 </span>
               </label>
@@ -437,62 +462,62 @@ export function CanvasesTab() {
                 className="canvas-edit-textarea"
                 placeholder="例：v1.0 上线，文博业务流程图初版"
               />
-              <div style={{ fontSize: 12, color: '#64748b', textAlign: 'right' }}>
+              <div className="canvas-edit-counter">
                 {publishing.note.trim().length} / {NOTE_MAX} 字（去前后空格后）
               </div>
               {publishError && <div className="users-tab-error">{publishError}</div>}
               <div className="users-dialog-actions">
                 <button
                   type="button"
+                  className="users-dialog-btn"
                   onClick={closePublishing}
                   disabled={publishSubmitting}
                 >
                   取消
                 </button>
-                <button type="submit" disabled={publishSubmitting}>
+                <button
+                  type="submit"
+                  className="users-dialog-btn users-dialog-btn--primary"
+                  disabled={publishSubmitting}
+                >
                   {publishSubmitting ? '发布中…' : '发布'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AdminDialog>
 
       {/* === 查看完整发布说明 dialog（view-only） === */}
-      {viewing && (
-        <div className="users-dialog-backdrop" onClick={closeViewing}>
-          <div className="users-dialog" onClick={(e) => e.stopPropagation()}>
+      <AdminDialog
+        open={viewing !== null}
+        ariaLabel={viewing ? `发布说明 — 画布 #${viewing.canvas.id}` : '发布说明'}
+        canClose
+        onClose={closeViewing}
+      >
+        {viewing && (
+          <>
             <h3>发布说明 — 画布 #{viewing.canvas.id}「{viewing.canvas.name}」</h3>
-            <div style={{ fontSize: 13, color: '#94a3b8', marginBottom: 8 }}>
+            <div className="canvas-view-meta">
               发布人：{viewing.canvas.published_by != null ? `#${viewing.canvas.published_by}` : '#?'}
               {' · '}
               发布时间：{viewing.canvas.published_at ? formatDate(viewing.canvas.published_at) : '时间缺失'}
             </div>
-            <div
-              style={{
-                background: '#0f172a',
-                border: '1px solid #334155',
-                borderRadius: 4,
-                padding: '12px 14px',
-                color: '#e2e8f0',
-                fontSize: 13,
-                lineHeight: 1.6,
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                maxHeight: 320,
-                overflow: 'auto',
-              }}
-            >
+            <div className="canvas-view-note-box">
               {viewing.canvas.published_note ?? '（无说明）'}
             </div>
             <div className="users-dialog-actions">
-              <button type="button" onClick={closeViewing}>
+              <button
+                type="button"
+                className="users-dialog-btn"
+                onClick={closeViewing}
+              >
                 关闭
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AdminDialog>
     </div>
   );
 }
@@ -525,22 +550,15 @@ function PublishedCell({
   const dateLabel = canvas.published_at ? formatDateShort(canvas.published_at) : '时间缺失';
 
   return (
-    <div style={{ fontSize: 12, color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 2 }}>
+    <div className="canvas-published-cell">
       <span>{`${byLabel} / ${dateLabel}`}</span>
-      <span style={{ display: 'flex', gap: 4, alignItems: 'baseline' }}>
-        <span style={{ color: '#cbd5e1' }}>{truncated || '（无说明）'}</span>
+      <span className="canvas-published-row">
+        <span className="canvas-published-note">{truncated || '（无说明）'}</span>
         {note.length > NOTE_TRUNCATE_LIMIT && (
           <button
             type="button"
             onClick={() => onView(canvas)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: '#60a5fa',
-              padding: 0,
-              cursor: 'pointer',
-              fontSize: 12,
-            }}
+            className="canvas-published-view-btn"
           >
             查看
           </button>

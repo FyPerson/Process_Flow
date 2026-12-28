@@ -39,6 +39,7 @@ import { exportCanvasAsPng } from '../../utils/export-image';
 import { DraftNode, DraftNodeType, DraftNodeData, DraftNodeRenameContext } from './DraftNode';
 import { loadDraft, saveDraft, serializeDraftBusinessSnapshot } from './persistence';
 import { useDraftHistory } from './useDraftHistory';
+import './styles.css';
 
 const CAPACITY_WARNING_THRESHOLD = 100;
 
@@ -192,7 +193,10 @@ function DraftSandboxInner() {
       await exportCanvasAsPng('需求草稿', {
         beforeCapture: async () => {
           fitView({ padding: 0.2, duration: 0 });
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          // 等两帧确保 fitView 与 exporting->is-exporting 类都完成提交与绘制，避免选中光晕混入 PNG
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
         },
       });
     } catch (err) {
@@ -434,36 +438,26 @@ function DraftSandboxInner() {
 
   return (
     <DraftNodeRenameContext.Provider value={handleRename}>
-    <div
-      style={{
-        height: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        background: '#0f172a',
-        color: '#e2e8f0',
-      }}
-    >
+    <div className="draft-sandbox-page">
       {/* 顶栏 */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 16px',
-          height: 48,
-          background: '#1e293b',
-          borderBottom: '1px solid #334155',
-          flex: 'none',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ fontSize: 15, fontWeight: 600 }}>📝 需求草稿</span>
-          <span style={{ fontSize: 12, color: '#fca5a5' }}>
+      <header className="draft-header">
+        <div className="draft-header-left">
+          <div className="draft-brand">
+            <span className="draft-brand-mark" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
+                <rect x="3" y="4" width="7" height="6" rx="1.5" />
+                <rect x="14" y="14" width="7" height="6" rx="1.5" />
+                <path d="M10 7h3a2 2 0 0 1 2 2v5" strokeLinecap="round" />
+              </svg>
+            </span>
+            <span className="draft-title">📝 需求草稿</span>
+          </div>
+          <span className="draft-badge draft-badge--notice">
             ⚠️ 仅本地保存，请及时导出
           </span>
           {nodes.length > CAPACITY_WARNING_THRESHOLD && (
             <span
-              style={{ fontSize: 12, color: '#fde047' }}
+              className="draft-badge draft-badge--capacity"
               title={`当前节点数 ${nodes.length}，建议导出后清空再画`}
             >
               ⚠️ 节点较多（{nodes.length}），建议导出后清空
@@ -472,7 +466,8 @@ function DraftSandboxInner() {
           {/* D-8 M3：localStorage 写入失败降级提示 */}
           {storageError && (
             <span
-              style={{ fontSize: 12, color: '#fde047', fontWeight: 600 }}
+              className="draft-badge draft-badge--error"
+              role="alert"
               title={
                 storageError === 'quota_exceeded'
                   ? '本地存储已满 / 浏览器配额超限 — 当前改动可能在刷新后丢失，请立即点「📷 导出 PNG」'
@@ -485,22 +480,13 @@ function DraftSandboxInner() {
             </span>
           )}
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="draft-header-actions">
           <button
             type="button"
             onClick={handleExport}
             disabled={exporting}
             aria-label={exporting ? '正在生成图片' : '导出 PNG 图片'}
-            style={{
-              padding: '6px 12px',
-              background: exporting ? '#1e40af55' : '#2563eb',
-              border: '1px solid transparent',
-              borderRadius: 4,
-              color: '#ffffff',
-              fontSize: 12,
-              cursor: exporting ? 'not-allowed' : 'pointer',
-              fontWeight: 500,
-            }}
+            className="draft-btn draft-btn--primary"
             title={exporting ? '正在生成图片，请稍候…' : '导出当前画布为 PNG 图片'}
           >
             {exporting ? '⏳ 正在生成…' : '📷 导出 PNG'}
@@ -509,80 +495,41 @@ function DraftSandboxInner() {
             type="button"
             onClick={handleBackToLogin}
             aria-label="返回登录页"
-            style={{
-              padding: '6px 12px',
-              background: 'transparent',
-              border: '1px solid #475569',
-              borderRadius: 4,
-              color: '#cbd5e1',
-              fontSize: 12,
-              cursor: 'pointer',
-            }}
+            className="draft-btn draft-btn--secondary"
             title="返回登录页（不会清空本机草稿，刷新或下次回 /draft 仍能恢复）"
           >
             🔙 返回登录
           </button>
         </div>
-      </div>
+      </header>
 
       {/* 主体：左侧工具栏 + 画布 */}
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <div className="draft-body">
         {/* 左侧节点工具栏 */}
-        <div
-          style={{
-            width: 88,
-            background: '#1e293b',
-            borderRight: '1px solid #334155',
-            padding: '12px 8px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            flex: 'none',
-          }}
-        >
-          <div
-            style={{
-              fontSize: 11,
-              color: '#64748b',
-              textAlign: 'center',
-              marginBottom: 4,
-              userSelect: 'none',
-            }}
-          >
-            节点
-          </div>
+        <aside className="draft-toolbar" aria-label="草稿节点工具栏">
+          <div className="draft-toolbar-label">节点</div>
           {NODE_TYPE_TOOLBAR.map(({ type, icon, text }) => (
             <button
               key={type}
               type="button"
               onClick={() => handleAddNode(type)}
               aria-label={`添加${text}节点`}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: 4,
-                padding: '8px 4px',
-                background: '#334155',
-                border: '1px solid #475569',
-                borderRadius: 4,
-                color: '#e2e8f0',
-                fontSize: 11,
-                cursor: 'pointer',
-                transition: 'background 0.15s',
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = '#475569')}
-              onMouseLeave={(e) => (e.currentTarget.style.background = '#334155')}
+              className="draft-tool-btn"
               title={`添加${text}节点`}
             >
-              <span style={{ fontSize: 18 }}>{icon}</span>
+              <span className="draft-tool-icon" aria-hidden="true">{icon}</span>
               <span>{text}</span>
             </button>
           ))}
-        </div>
+          <div className="draft-toolbar-tips">
+            双击改名
+            <br />
+            Ctrl+Z 撤销
+          </div>
+        </aside>
 
         {/* 画布 */}
-        <div style={{ flex: 1, background: '#f1f5f9' }}>
+        <div className={`draft-canvas-wrap${exporting ? ' is-exporting' : ''}`}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -600,7 +547,7 @@ function DraftSandboxInner() {
             maxZoom={2}
             deleteKeyCode={['Backspace', 'Delete']}
           >
-            <Background color="#cbd5e1" gap={20} />
+            <Background color="#d6dfe9" gap={20} />
             <Controls />
           </ReactFlow>
         </div>

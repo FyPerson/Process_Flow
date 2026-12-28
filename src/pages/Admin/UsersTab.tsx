@@ -16,18 +16,11 @@ import { useCallback, useState, type FormEvent } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useUsers } from '../../hooks/useUsers';
 import type { AdminUser, ApiError, UserRole } from '../../api/users';
-import { useBackdropClickClose } from '../../components/useBackdropClickClose';
+import { AdminDialog } from './AdminDialog';
 
 export function UsersTab() {
   const { user: currentUser } = useAuth();
   const { users, loading, error, createUser, patchUser, deleteUser, refetch } = useUsers();
-
-  // 2026-05-08：backdrop drag-select close 修复
-  // 仅当 mousedown + mouseup 都在 backdrop 本身（target===currentTarget）才关；
-  // submitting 期间 input 已 disabled 用户没法划文字，按钮的 disabled 已防误关，
-  // 所以这里 onClose 不再判 submitting（避免 useCallback 闭包陈旧问题）
-  const nickBackdropHandlers = useBackdropClickClose(() => setNickDialog(null));
-  const pwBackdropHandlers = useBackdropClickClose(() => setPwDialog(null));
 
   const [createForm, setCreateForm] = useState({
     username: '',
@@ -48,6 +41,20 @@ export function UsersTab() {
   const [nickError, setNickError] = useState<string | null>(null);
 
   const [rowError, setRowError] = useState<{ id: number; message: string } | null>(null);
+
+  const openNickDialog = useCallback((u: AdminUser) => {
+    setPwDialog(null);
+    setPwError(null);
+    setNickError(null);
+    setNickDialog({ user: u, nickname: u.nickname });
+  }, []);
+
+  const openPwDialog = useCallback((u: AdminUser) => {
+    setNickDialog(null);
+    setNickError(null);
+    setPwError(null);
+    setPwDialog({ user: u, password: '' });
+  }, []);
 
   const handleCreate = useCallback(
     async (e: FormEvent) => {
@@ -214,9 +221,10 @@ export function UsersTab() {
           </div>
         )}
         <div className="users-tab-hint">
-          注：本系统**不防** admin 之间互相误操作（admin1 可降 admin2 权限）。如需协调请直接沟通。
-          只防"admin 改自己 role / 软删自己"——避免误操作锁死系统。
+          注：本系统<strong>不防</strong> admin 之间互相误操作（admin1 可降 admin2 权限）。如需协调请直接沟通。
+          只防“admin 改自己 role / 软删自己”——避免误操作锁死系统。
         </div>
+        <div className="users-table-wrap">
         <table className="users-table">
           <thead>
             <tr>
@@ -247,61 +255,73 @@ export function UsersTab() {
                     <td>{u.username}</td>
                     <td>{u.nickname}</td>
                     <td>
-                      {u.role}
+                      <span
+                        className={`users-role-badge ${
+                          u.role === 'admin' ? 'users-role-badge--admin' : 'users-role-badge--user'
+                        }`}
+                      >
+                        {u.role}
+                      </span>
                       {isSelf && <span className="users-self-tag">（你）</span>}
                     </td>
-                    <td>{formatDate(u.created_at)}</td>
-                    <td>{isDeleted ? `已软删 ${formatDate(u.deleted_at!)}` : '正常'}</td>
-                    <td className="users-row-actions">
-                      {isDeleted ? (
-                        <span className="users-row-actions-disabled">—</span>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setNickDialog({ user: u, nickname: u.nickname })}
-                            title="修改昵称"
-                          >
-                            改昵称
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPwDialog({ user: u, password: '' })}
-                          >
-                            重置密码
-                          </button>
-                          {u.role === 'user' ? (
+                    <td className="users-date-cell">{formatDate(u.created_at)}</td>
+                    <td>
+                      <span className={isDeleted ? 'users-status-deleted' : 'users-status-ok'}>
+                        {isDeleted ? `已软删 ${formatDate(u.deleted_at!)}` : '正常'}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="users-row-actions">
+                        {isDeleted ? (
+                          <span className="users-row-actions-disabled">—</span>
+                        ) : (
+                          <>
                             <button
                               type="button"
-                              onClick={() => void handleChangeRole(u, 'admin')}
-                              title="升为 admin"
+                              onClick={() => openNickDialog(u)}
+                              title="修改昵称"
                             >
-                              升 admin
+                              改昵称
                             </button>
-                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openPwDialog(u)}
+                            >
+                              重置密码
+                            </button>
+                            {u.role === 'user' ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleChangeRole(u, 'admin')}
+                                title="升为 admin"
+                              >
+                                升 admin
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isSelf}
+                                title={isSelf ? '不能改自己 role 为 user' : '降为 user'}
+                                onClick={() => void handleChangeRole(u, 'user')}
+                              >
+                                降 user
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={isSelf}
-                              title={isSelf ? '不能改自己 role 为 user' : '降为 user'}
-                              onClick={() => void handleChangeRole(u, 'user')}
+                              title={isSelf ? '不能软删自己' : '软删'}
+                              className="users-action-danger"
+                              onClick={() => void handleSoftDelete(u)}
                             >
-                              降 user
+                              软删
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isSelf}
-                            title={isSelf ? '不能软删自己' : '软删'}
-                            className="users-action-danger"
-                            onClick={() => void handleSoftDelete(u)}
-                          >
-                            软删
-                          </button>
-                        </>
-                      )}
-                      {rowErr && (
-                        <div className="users-tab-error users-row-error">{rowErr}</div>
-                      )}
+                          </>
+                        )}
+                        {rowErr && (
+                          <div className="users-tab-error users-row-error">{rowErr}</div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -309,15 +329,17 @@ export function UsersTab() {
             )}
           </tbody>
         </table>
+        </div>
       </section>
 
-      {nickDialog && (
-        <div
-          className="users-dialog-backdrop"
-          onMouseDown={nickBackdropHandlers.onMouseDown}
-          onMouseUp={nickBackdropHandlers.onMouseUp}
-        >
-          <div className="users-dialog" onClick={(e) => e.stopPropagation()}>
+      <AdminDialog
+        open={nickDialog !== null}
+        ariaLabel={nickDialog ? `修改 ${nickDialog.user.username} 的昵称` : '修改昵称'}
+        canClose={!nickSubmitting}
+        onClose={() => setNickDialog(null)}
+      >
+        {nickDialog && (
+          <>
             <h3>修改 {nickDialog.user.username} 的昵称</h3>
             <input
               type="text"
@@ -327,7 +349,6 @@ export function UsersTab() {
                 setNickDialog((d) => (d ? { ...d, nickname: e.target.value } : d))
               }
               maxLength={30}
-              autoFocus
               disabled={nickSubmitting}
               autoComplete="off"
             />
@@ -335,6 +356,7 @@ export function UsersTab() {
             <div className="users-dialog-actions">
               <button
                 type="button"
+                className="users-dialog-btn"
                 onClick={() => setNickDialog(null)}
                 disabled={nickSubmitting}
               >
@@ -342,23 +364,25 @@ export function UsersTab() {
               </button>
               <button
                 type="button"
+                className="users-dialog-btn users-dialog-btn--primary"
                 onClick={() => void handleSubmitNickname()}
                 disabled={nickSubmitting || nickDialog.nickname.trim().length < 1}
               >
                 {nickSubmitting ? '提交中…' : '确认修改'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AdminDialog>
 
-      {pwDialog && (
-        <div
-          className="users-dialog-backdrop"
-          onMouseDown={pwBackdropHandlers.onMouseDown}
-          onMouseUp={pwBackdropHandlers.onMouseUp}
-        >
-          <div className="users-dialog" onClick={(e) => e.stopPropagation()}>
+      <AdminDialog
+        open={pwDialog !== null}
+        ariaLabel={pwDialog ? `重置 ${pwDialog.user.username} 的密码` : '重置密码'}
+        canClose={!pwSubmitting}
+        onClose={() => setPwDialog(null)}
+      >
+        {pwDialog && (
+          <>
             <h3>重置 {pwDialog.user.username} 的密码</h3>
             <input
               type="password"
@@ -369,7 +393,6 @@ export function UsersTab() {
               }
               minLength={8}
               maxLength={200}
-              autoFocus
               disabled={pwSubmitting}
               autoComplete="new-password"
             />
@@ -377,6 +400,7 @@ export function UsersTab() {
             <div className="users-dialog-actions">
               <button
                 type="button"
+                className="users-dialog-btn"
                 onClick={() => setPwDialog(null)}
                 disabled={pwSubmitting}
               >
@@ -384,15 +408,16 @@ export function UsersTab() {
               </button>
               <button
                 type="button"
+                className="users-dialog-btn users-dialog-btn--primary"
                 onClick={() => void handleResetPassword()}
                 disabled={pwSubmitting || pwDialog.password.length < 8}
               >
                 {pwSubmitting ? '提交中…' : '确认重置'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AdminDialog>
     </div>
   );
 }
