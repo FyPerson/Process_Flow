@@ -199,12 +199,13 @@ export function CanvasTabBar({
           onDuplicateSheet(sheetId);
         }
         break;
-      case 'rename':
+      case 'rename': {
         const sheet = sheets.find((s) => s.id === sheetId);
         if (sheet) {
           startEditing(sheet);
         }
         break;
+      }
       case 'delete':
         if (sheets.length > 1) {
           if (window.confirm('确定要删除这个画布吗？')) {

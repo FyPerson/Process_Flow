@@ -26,7 +26,10 @@ export function useModalFocusTrap({
 }: UseModalFocusTrapOptions): void {
   const modalId = useId();
   const onEscapeRef = useRef(onEscape);
-  onEscapeRef.current = onEscape;
+
+  useEffect(() => {
+    onEscapeRef.current = onEscape;
+  }, [onEscape]);
 
   useEffect(() => {
     if (!active) return;

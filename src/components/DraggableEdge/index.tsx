@@ -364,7 +364,7 @@ export default function DraggableEdge({
       document.addEventListener('mousemove', onMouseMove);
       document.addEventListener('mouseup', onMouseUp);
     },
-    [id, setEdges, getZoom, isHorizontalFlow],
+    [id, setEdges, getZoom, isHorizontalFlow, data],
   );
 
   // 判断箭头方向，用于反转动画

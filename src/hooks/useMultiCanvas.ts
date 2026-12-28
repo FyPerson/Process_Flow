@@ -554,7 +554,7 @@ export function useMultiCanvas(
     return () => {
       cancelled = true;
     };
-  }, [canvasIdProp, storageKey]);
+  }, [canvasIdProp, storageKey, bumpLoadRevision]);
 
   const markDirty = useCallback(() => {
     changeSeqRef.current += 1;
@@ -1095,7 +1095,7 @@ export function useMultiCanvas(
       // 十二审 Codex R6：仅释放当前画布的引用计数锁并保留 2s 尾缓冲
       releaseMainSavePause(capturedCanvasId, 2000);
     }
-  }, []);
+  }, [bumpLoadRevision]);
 
   const discardAndReload = useCallback(async () => {
     const capturedCanvasId = canvasIdRef.current;

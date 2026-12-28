@@ -203,7 +203,10 @@ export function useAnnotations(opts: {
   }, []);
 
   // ===== Render-time 输出过滤（不依赖 effect）=====
-  const visibleAnnotations = state.key === currentKey ? state.annotations : [];
+  const visibleAnnotations = useMemo(
+    () => (state.key === currentKey ? state.annotations : []),
+    [state.key, currentKey, state.annotations],
+  );
 
   // 派生计数（依赖 visibleAnnotations，跨 key 时直接为 []）
   const unresolvedCountByNodeKey = useMemo(() => {
@@ -321,7 +324,7 @@ export function useAnnotations(opts: {
         pendingIdsRef.current.delete(id);
       }
     },
-    [state.annotations, user, enabled, commitMutation, currentKey],
+    [state.key, state.annotations, user, enabled, commitMutation, currentKey],
   );
 
   const reopenAnnotationCb = useCallback(
@@ -376,7 +379,7 @@ export function useAnnotations(opts: {
         pendingIdsRef.current.delete(id);
       }
     },
-    [state.annotations, enabled, commitMutation, currentKey],
+    [state.key, state.annotations, enabled, commitMutation, currentKey],
   );
 
   const isAnnotationPending = useCallback(

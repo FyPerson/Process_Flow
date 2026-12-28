@@ -10,6 +10,7 @@
 // - hover/title → 列出全部 nickname + 最近活跃时间（v1.18.x：username 是手机号时不友好，
 //   nickname 优先；服务端已做 trim 判空 fallback，前端直接读 editor.nickname）
 
+import { useEffect, useState } from 'react';
 import './styles.css';
 import type { ActiveEditor } from '../../api/canvases';
 
@@ -20,13 +21,23 @@ interface Props {
 const MAX_VISIBLE = 3;
 
 export function OtherEditorsBadge({ editors }: Props) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (editors.length === 0) return;
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [editors.length]);
+
   if (editors.length === 0) return null;
 
   const visible = editors.slice(0, MAX_VISIBLE);
   const overflow = editors.length - MAX_VISIBLE;
 
   const tooltipLines = editors.map((e) => {
-    const seenSec = Math.max(0, Math.round((Date.now() - e.lastSeenAt) / 1000));
+    const seenSec = Math.max(0, Math.round((now - e.lastSeenAt) / 1000));
     return `${e.nickname}（${seenSec}s 前活跃）`;
   });
 

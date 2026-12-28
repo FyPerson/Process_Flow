@@ -266,12 +266,18 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   }, [nodes, edges, initHistory]);
 
   // 动态更新子节点的 extent（边界限制）
+  const nodesExtentKey = nodes
+    .map(
+      (n) =>
+        `${n.id} -${n.measured?.width} -${n.measured?.height} -${n.style?.width} -${n.style?.height} -${n.parentId} `,
+    )
+    .join(',');
+
   useEffect(() => {
-    // 检查是否有需要更新 extent 的节点
-    const childNodes = nodes.filter(n => n.parentId);
-    if (childNodes.length === 0) return;
+    if (!nodesExtentKey) return;
 
     setNodes((currentNodes) => {
+      if (!currentNodes.some((n) => n.parentId)) return currentNodes;
       let hasChanges = false;
       const updatedNodes = currentNodes.map((node) => {
         if (!node.parentId) return node;
@@ -307,8 +313,8 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
         const headerHeight = 40;
         const minX = padding;
         const minY = headerHeight + padding;
-        let maxX = Math.max(minX, parentWidth - nodeWidth - padding);
-        let maxY = Math.max(minY, parentHeight - nodeHeight - padding);
+        const maxX = Math.max(minX, parentWidth - nodeWidth - padding);
+        const maxY = Math.max(minY, parentHeight - nodeHeight - padding);
 
         const newExtent: [[number, number], [number, number]] = [
           [minX, minY],
@@ -334,7 +340,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
 
       return hasChanges ? updatedNodes : currentNodes;
     });
-  }, [nodes.map(n => `${n.id} -${n.measured?.width} -${n.measured?.height} -${n.style?.width} -${n.style?.height} -${n.parentId} `).join(','), setNodes]);
+  }, [nodesExtentKey, setNodes]);
 
 
   // 渲染层防御：在传递给 ReactFlow 之前，确保数据合法且有序

@@ -77,12 +77,13 @@ function formatDraftStatus(
   switch (status) {
     case 'saving':
       return '正在保存草稿…';
-    case 'saved':
+    case 'saved': {
       if (!draftSavedAt) return '草稿已保存';
       const d = new Date(draftSavedAt);
       const hh = String(d.getHours()).padStart(2, '0');
       const mm = String(d.getMinutes()).padStart(2, '0');
       return `草稿已保存 ${hh}:${mm}`;
+    }
     case 'failed':
       return '草稿保存失败（重试中）';
     case 'too_large':

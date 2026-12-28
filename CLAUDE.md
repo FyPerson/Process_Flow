@@ -74,7 +74,9 @@ powershell -File scripts/deploy.ps1        # 主 PowerShell 跑（不能在 hook
 | [docs/规划/多人协作-方案.md](docs/规划/多人协作-方案.md) | 阶段决策 | 多人协作主方案（阶段 0-6 实施计划） |
 | [docs/规划/游客草稿能力/方案.md](docs/规划/游客草稿能力/方案.md) | 阶段决策 | 游客草稿能力方案 v0.1（已立项 / 待排期，嵌套式归档首例） |
 | [泳道与系统现状标注](docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md) | 阶段决策 | v0.4 加 12-21 导入字段保留约定（已随 v1.21.0 上线）。见[任务记录](docs/规划/泳道与系统现状标注/任务_泳道与系统现状标注_20261218.md)和[审查档案](docs/规划/泳道与系统现状标注/codex审查/)。 |
-| [整页 UI 重构](docs/规划/整页UI重构/方案_20261222_v0.3.md) | 阶段决策 | 方案 v0.3（已合并原详情面板视觉重构，随 v1.21.0 上线）。见[任务记录](docs/规划/整页UI重构/任务_整页UI重构_20261222.md)和[审查档案](docs/规划/整页UI重构/codex审查/)。 |
+| [整页 UI 重构](docs/规划/整页UI重构/方案_20261222_v0.3.md) | 阶段决策 | 方案 v0.3（已合并原详情面板视觉重构，随 v1.21.0 上线；v1.21.2 补齐登录页/`/admin`/`/draft` 全站亮洁统一）。见[任务记录](docs/规划/整页UI重构/任务_整页UI重构_20261222.md)和[审查档案](docs/规划/整页UI重构/codex审查/)。 |
+| [docs/规划/详情面板视觉重构/方案_20260521_v0.2.md](docs/规划/详情面板视觉重构/方案_20260521_v0.2.md) | 历史依据 | 2026-12-22 按 D3 合并进「整页 UI 重构」主线，旧目录保留作历史依据 |
+| ~~[docs/规划/招标推送/](docs/规划/招标推送/)~~ | 已终止 | 🛑 招标推送任务 2026-05-21 终止，归档保留（实施计划 md+docx+pdf+onepager；大字体不入仓） |
 | [docs/规划/技术债务登记.md](docs/规划/技术债务登记.md) | 债务台账 | 主动归档 / 已偿还 / 未结项 |
 | [docs/规划/codex审查记录/阶段X/PXX/](docs/规划/codex审查记录/) | 历史归档 | 每阶段 codex 审查链 + 99-收尾（2026-05-13 起新功能改用嵌套式归档，详见该目录 README） |
 | [.agents/skills/deploy/SKILL.md](.agents/skills/deploy/SKILL.md) | 跨 AI | 跨 AI `/deploy` 流程定义（2026-12-22 适配版，原 `.claude/skills/deploy/SKILL.md` 留档溯源） |
@@ -90,7 +92,10 @@ powershell -File scripts/deploy.ps1        # 主 PowerShell 跑（不能在 hook
 
 - **泳道与系统现状标注**（[方案 v0.4](docs/规划/泳道与系统现状标注/方案_20261218_v0.4.md)）：竖向泳道只从标题拖动，归属按绝对中心实时计算；原图附加字段只保留不在面板中编辑；系统现状支持「系统里有 / 系统没有 / 只有痕迹」三态（缺键即未标注），清除恢复原色，图例不进 PNG。本机回归用 `python -B -X utf8 tmp-test/lanes-20261221/run.py`。
 - **整页 UI 重构**（[方案 v0.3](docs/规划/整页UI重构/方案_20261222_v0.3.md)，已按 D3 合并原详情面板视觉重构）：全站亮洁 Design Tokens（Teal `#0f7f8d` 唯一强调色）、单层 52px 顶栏（`HeaderSlotContext` + click 触发示例页搜索）、全宽 38px 底部 Sheet 栏含统计、悬浮左侧 Dock（只读全隐）、`minZoom=0.2` 与泳道高清 PNG 解耦、右下堆叠 MiniMap + 系统现状图例、`Ctrl+F` 节点快速搜索（含面板居中补偿）、右侧 360px 卡片化详情面板（5 类选中态，按 D1=A 只迁真实持久化字段）、5 个工作台弹窗浅色统一与焦点栈。本机回归用 `python -B -X utf8 tmp-test/ui-redesign-e2e/run.py`（812/812 单测、三端 `tsc` 0 错、Playwright T1–T8 全绿）。
-- **上线后收尾（2026-12-27 段 3）**：同步回写项目状态文档与待办清单，并将 [docs/使用手册.md](docs/使用手册.md) 与 `docs/imgs/使用手册/` 配套截图全面适配至 v1.21.0 新版亮洁工作台（`public/manual.html` 与 `public/manual-imgs/` 随手册编译同步，改动需经 `vite build` 部署生效）。
+- **上线后收尾与连续优化（2026-12-27 ~ 12-28）**：
+  - **v1.21.0 手册同步（`7aee80a`，12-27）**：回写项目状态与待办清单，[docs/使用手册.md](docs/使用手册.md) 升至 v1.5 并重拍 14 张新版亮洁 UI 截图部署至生产 `/manual.html`。
+  - **v1.21.1 体验止痛包（`a48a6aa`，12-27）**：偿还 `#44`（草稿服务端双表 CAS 迁移 `0007_draft_write_watermarks.sql` + 前端七态恢复状态机）、`#40/#41`（`/draft` 无障碍与 `createBrowserRouter` + `useBlocker` 离页落盘）、`scripts/deploy.ps1` + `scripts/pm2-state.cjs` 探活与 PM2 校验加固；16 轮双外审 0C/0H 闭环上线。
+  - **v1.21.2 全站视觉统一收口（`7fce2b7`，12-28）**：将登录页、`/admin` 管理后台（含 5 弹窗 Portal + `useModalFocusTrap`）与 `/draft` 游客草稿（严守反向隔离守门与导出屏蔽选中光晕）全面接入亮洁 Design Tokens，更新手册首图 `public/manual-imgs/01-login.png`；CDND Claude 外审 0C/0H R1–R8 全修上线。
 
 ### 过往版本记录
 

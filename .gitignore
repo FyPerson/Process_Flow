@@ -82,6 +82,12 @@ tsc_errors.log
 # 临时测试脚本（Playwright 端到端测试套件 + 调试脚本）
 tmp-test/
 
+# 临时视觉 mockup（HTML 单文件设计稿，单次迭代用，不入仓库）
+tmp-mockup/
+
+# 已终止归档的招标推送一页纸大体积字体文件（~38MB，不入仓库；PDF 成稿已归档）
+docs/规划/招标推送/onepager/fonts/
+
 # codex-cli-bridge 临时输入产物（patch / prompt / diff）—— 单次审查用，不入仓库
 tmp/
 tmp-codex/
