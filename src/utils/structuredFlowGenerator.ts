@@ -3,6 +3,7 @@ import { MarkerType, type Edge, type Node } from '@xyflow/react';
 import type { CanvasSheet, FlowConnector, FlowNodeData, SystemStatus } from '../types/flow';
 type StorageFlowNode = CanvasSheet['nodes'][number];
 import { newEdgeId, newNodeId } from './ids';
+import { LANE_COLOR_PRESETS } from './lanes';
 import { estimateNodeHeight } from './nodeAutoSize';
 import {
   buildAllEdgeGeometries,
@@ -125,9 +126,9 @@ export const STRUCTURED_FLOW_EXAMPLE_JSON = JSON.stringify(
   {
     sheetName: '需求审批示例流程',
     lanes: [
-      { id: 'biz', name: '业务部门', background: '#f8fafc' },
-      { id: 'review', name: '审核岗', background: '#f1f5f9' },
-      { id: 'it', name: '实施团队', background: '#f8fafc' },
+      { id: 'biz', name: '业务部门', background: '#f0f7ff' },
+      { id: 'review', name: '审核岗', background: '#eefaf8' },
+      { id: 'it', name: '实施团队', background: '#f5f3ff' },
     ],
     nodes: [
       { id: 'start', laneId: 'biz', row: 0, name: '提交业务申请', type: 'terminator', subType: 'start' },
@@ -286,9 +287,12 @@ export function generateStructuredFlowFromText(rawText: string): StructuredFlowG
 
   const storageNodes: StorageFlowNode[] = [];
 
-  // 1. 生成泳道节点
+  // 1. 生成泳道节点（缺省底色按极浅角色色板循环分配）
   input.lanes.forEach((lane, idx) => {
-    const bg = lane.background && lane.background.length > 0 ? lane.background : idx % 2 === 0 ? '#f8fafc' : '#f1f5f9';
+    const bg =
+      lane.background && lane.background.length > 0
+        ? lane.background
+        : LANE_COLOR_PRESETS[idx % LANE_COLOR_PRESETS.length].value;
     storageNodes.push({
       id: newNodeId(),
       name: lane.name,

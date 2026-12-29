@@ -168,4 +168,22 @@ describe('generateStructuredFlowFromText 结构化泳道流程生成（S2 + R3�
       /页签名称不能为空/,
     );
   });
+
+  it('未显式指定泳道底色时按极浅角色色板循环分配区分色（v1.23.1）', () => {
+    const res = generateStructuredFlowFromText(
+      JSON.stringify({
+        sheetName: '角色浅色板',
+        lanes: [
+          { id: 'l1', name: '业务' },
+          { id: 'l2', name: '对接' },
+          { id: 'l3', name: '开发' },
+          { id: 'l4', name: '上线' },
+        ],
+        nodes: [{ id: 'n1', laneId: 'l1', row: 0, name: '发起' }],
+        edges: [],
+      }),
+    );
+    const laneBgs = res.sheet.nodes.filter((n) => n.type === 'lane').map((n) => n.style?.background);
+    assert.deepEqual(laneBgs, ['#f0f7ff', '#eefaf8', '#f5f3ff', '#fefce8']);
+  });
 });

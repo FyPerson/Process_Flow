@@ -6,6 +6,18 @@ import { getUniqueName } from './uniqueName';
 
 type FlowNode = Node<FlowNodeData>;
 
+/** 泳道专属极浅角色色板（高明度低饱和，避免与系统现状绿/红交叉线撞色，供面板与结构化生成共用） */
+export const LANE_COLOR_PRESETS = [
+  { label: '极浅冰蓝', value: '#f0f7ff' },
+  { label: '极浅青雾', value: '#eefaf8' },
+  { label: '极浅淡靛', value: '#f5f3ff' },
+  { label: '极浅暖米', value: '#fefce8' },
+  { label: '极浅杏橙', value: '#fff7ed' },
+  { label: '极浅樱粉', value: '#fdf2f8' },
+  { label: '冷雾灰', value: '#f1f5f9' },
+  { label: '浅白灰（默认）', value: '#f8fafc' },
+] as const;
+
 const widthOf = (n: FlowNode) => n.measured?.width ?? n.width ?? (Number(n.style?.width) || 0);
 const heightOf = (n: FlowNode) => n.measured?.height ?? n.height ?? (Number(n.style?.height) || 0);
 
