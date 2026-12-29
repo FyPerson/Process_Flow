@@ -1,7 +1,8 @@
-import { memo, useState, useCallback, useEffect, useRef } from 'react';
+import { memo, useState, useCallback, useEffect, useRef, useContext } from 'react';
 import { Node, NodeProps, NodeResizer, useReactFlow, Position, Handle, useStore, type ReactFlowState, useUpdateNodeInternals } from '@xyflow/react';
 import { GroupNodeData } from '../../types/flow';
 import { useAnnotationBadge } from '../NodeDetailPanel/annotationBadgeContext';
+import { CanvasDiffOverlayContext } from '../FlowCanvas/canvasDiffContext';
 import { getUniqueName } from '../../utils/uniqueName';
 import { formatDeprecatedTooltip } from '../../utils/formatDeprecated';
 import { formatCreatorName } from '../../auth/formatCreatorName';
@@ -416,10 +417,22 @@ export const GroupNode = memo(({ id, data, selected }: NodeProps) => {
 
         {/* P3E-3 批注徽章（左上角；与 deprecated-badge 同款独立 z-index） */}
         <GroupAnnotationBadge nodeId={id} />
+        <GroupDiffBadge nodeId={id} />
       </div>
     </>
   );
 });
+
+function GroupDiffBadge({ nodeId }: { nodeId: string }) {
+  const overlay = useContext(CanvasDiffOverlayContext);
+  const kind = overlay.get(nodeId);
+  if (!kind) return null;
+  return (
+    <span className={`canvas-diff-badge is-${kind}`} data-diff-kind={kind}>
+      {kind === 'added' ? '新增' : '修改'}
+    </span>
+  );
+}
 
 /** GroupNode 批注徽章子组件（计数从 Context 读，避免 useNodesState 锁状态） */
 function GroupAnnotationBadge({ nodeId }: { nodeId: string }) {

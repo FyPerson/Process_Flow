@@ -30,6 +30,13 @@ import {
   type SystemStatusFilter,
 } from '../../utils/systemStatus';
 import { SystemStatusFilterContext } from './systemStatusFilterContext';
+import { EdgeActionsContext, EdgeCrossingContext } from './edgeActionsContext';
+import { CanvasDiffOverlayContext, EMPTY_DIFF_OVERLAY } from './canvasDiffContext';
+import { detectEdgeCrossings } from '../../utils/edgeCrossings';
+import { diffSheetNodes, type BaselineProject } from '../../utils/canvasDiff';
+import { StructuredFlowModal } from './StructuredFlowModal';
+import { CanvasDiffModal } from './CanvasDiffModal';
+import { InventorySummaryDrawer } from './InventorySummaryDrawer';
 import { CustomNode } from '../CustomNode';
 import { GroupNode } from '../GroupNode';
 import { TextNode } from '../TextNode';
@@ -76,6 +83,8 @@ interface FlowCanvasProps {
   activeSheetId?: string;
   onSheetChange?: (sheetId: string) => void;
   onAddSheet?: () => void;
+  /** S2：结构化生成追加新页签（提交点复核最新写权限与 20 页上限） */
+  onAppendGeneratedSheet?: (sheet: CanvasSheet) => { ok: boolean; error?: string };
   onDeleteSheet?: (sheetId: string) => void;
   onRenameSheet?: (sheetId: string, newName: string) => void;
   onDuplicateSheet?: (sheetId: string) => void;
@@ -141,6 +150,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   activeSheetId,
   onSheetChange,
   onAddSheet,
+  onAppendGeneratedSheet,
   onDeleteSheet,
   onRenameSheet,
   onDuplicateSheet,
@@ -163,6 +173,8 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   activeSheetId?: string;
   onSheetChange?: (sheetId: string) => void;
   onAddSheet?: () => void;
+  /** S2：结构化生成追加新页签（提交点复核最新写权限与 20 页上限） */
+  onAppendGeneratedSheet?: (sheet: CanvasSheet) => { ok: boolean; error?: string };
   onDeleteSheet?: (sheetId: string) => void;
   onRenameSheet?: (sheetId: string, newName: string) => void;
   onDuplicateSheet?: (sheetId: string) => void;
@@ -1030,9 +1042,81 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   // P2：悬浮左侧 Dock（默认 50px 图标条，点击首项切 164px 展开态；只读态整条不渲染）
   const [isDockExpanded, setIsDockExpanded] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(true);
+  const [showCrossings, setShowCrossings] = useState(false);
+  const [structuredModalOpen, setStructuredModalOpen] = useState(false);
+  const [diffModalOpen, setDiffModalOpen] = useState(false);
+  // S5 R4：只存已应用的基线与目标页签，由单一派生 activeDiff 驱动横幅、徽章与明细，避免两套统计漂移
+  const [appliedDiffTarget, setAppliedDiffTarget] = useState<{
+    project: BaselineProject;
+    sheetId: string;
+  } | null>(null);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+
+  const activeSheetName = useMemo(
+    () => sheets?.find((s) => s.id === (activeSheetId || sheetId))?.name || '当前页签',
+    [sheets, activeSheetId, sheetId],
+  );
+  const activeDiff = useMemo(() => {
+    if (!appliedDiffTarget) return null;
+    const sheet =
+      appliedDiffTarget.project.sheets.find((s) => s.id === appliedDiffTarget.sheetId) ??
+      appliedDiffTarget.project.sheets[0];
+    if (!sheet) return null;
+    return diffSheetNodes(appliedDiffTarget.project.name, sheet, nodes);
+  }, [appliedDiffTarget, nodes]);
+  const diffOverlayMap = activeDiff?.overlayByNodeId ?? EMPTY_DIFF_OVERLAY;
   const dockRef = useRef<HTMLDivElement | null>(null);
   const canvasAreaRef = useRef<HTMLDivElement | null>(null);
+
+  // S1 R1/R2/R4 + S5 R1：实时只读 ref + 纯净状态更新（历史与自动保存在更新器外原子触发）
+  const readOnlyRef = useRef(readOnly);
+  useEffect(() => {
+    readOnlyRef.current = readOnly;
+  }, [readOnly]);
+
+  const commitEdgeOffset = useCallback(
+    (edgeId: string, finalOffset: number) => {
+      if (readOnlyRef.current) return;
+      const clamped = Math.max(-500, Math.min(500, Math.round(finalOffset)));
+      const currentEdges = getEdges();
+      const target = currentEdges.find((e) => e.id === edgeId);
+      if (!target) return;
+      const prevOffset = typeof target.data?.offset === 'number' ? Math.round(target.data.offset) : 0;
+      if (prevOffset === clamped) return;
+      const nextEdges = currentEdges.map((e) =>
+        e.id === edgeId ? { ...e, data: { ...e.data, offset: clamped } } : e,
+      );
+      const currentNodes = getNodes();
+      setEdges(nextEdges);
+      saveHistory(currentNodes, nextEdges);
+      triggerAutoSave(currentNodes, nextEdges);
+    },
+    [getEdges, getNodes, setEdges, saveHistory, triggerAutoSave],
+  );
+
+  const edgeActionsValue = useMemo(
+    () => ({
+      commitEdgeOffset,
+      isReadOnly: () => readOnlyRef.current,
+    }),
+    [commitEdgeOffset],
+  );
+
+  // S1：仅在开启交叉线检查或选中连线时计算交叉边对，避免闲置开销
+  const shouldComputeCrossings = showCrossings || selectedElement?.type === 'edge';
+  const crossingResult = useMemo(
+    () => (shouldComputeCrossings ? detectEdgeCrossings(nodes, edges) : null),
+    [shouldComputeCrossings, nodes, edges],
+  );
+
+  const edgeCrossingContextValue = useMemo(
+    () => ({
+      enabled: showCrossings,
+      crossingEdgeIds: crossingResult?.crossingEdgeIds ?? new Set<string>(),
+    }),
+    [showCrossings, crossingResult],
+  );
 
   // S0 R6：添加泳道客户区坐标计算（去掉 closest('.flow-sidebar')! 硬依赖）
   const handleAddLaneClick = useCallback(() => {
@@ -1165,6 +1249,9 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   return (
     <AnnotationBadgeContext.Provider value={annotationBadgeContextValue}>
     <SystemStatusFilterContext.Provider value={activeStatusFilter}>
+    <EdgeCrossingContext.Provider value={edgeCrossingContextValue}>
+    <EdgeActionsContext.Provider value={edgeActionsValue}>
+    <CanvasDiffOverlayContext.Provider value={diffOverlayMap}>
     <div className="flow-canvas-container">
       {/* Main Canvas Area */}
       <div className="canvas-area" ref={canvasAreaRef}>
@@ -1362,26 +1449,46 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
                 </button>
               </div>
 
-              {onImport && (
+              {(onImport || onAppendGeneratedSheet) && (
                 <>
                   <div className="dock-divider" />
                   <div className="dock-section">
                     {isDockExpanded && <div className="dock-section-title">文件</div>}
-                    <button
-                      type="button"
-                      className="dock-btn dock-btn-import"
-                      onClick={onImport}
-                      title="从 JSON 文件导入为新画布（创建一份私有副本）"
-                      aria-label="导入 JSON"
-                    >
-                      <span className="dock-btn-icon" aria-hidden="true">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
-                          <path d="M12 3v12m0 0l-4-4m4 4l4-4" strokeLinecap="round" strokeLinejoin="round" />
-                          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" strokeLinecap="round" />
-                        </svg>
-                      </span>
-                      {isDockExpanded && <span className="dock-btn-text">导入 JSON</span>}
-                    </button>
+                    {onImport && (
+                      <button
+                        type="button"
+                        className="dock-btn dock-btn-import"
+                        onClick={onImport}
+                        title="从 JSON 文件导入为新画布（创建一份私有副本）"
+                        aria-label="导入 JSON"
+                      >
+                        <span className="dock-btn-icon" aria-hidden="true">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+                            <path d="M12 3v12m0 0l-4-4m4 4l4-4" strokeLinecap="round" strokeLinejoin="round" />
+                            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" strokeLinecap="round" />
+                          </svg>
+                        </span>
+                        {isDockExpanded && <span className="dock-btn-text">导入 JSON</span>}
+                      </button>
+                    )}
+                    {onAppendGeneratedSheet && (
+                      <button
+                        type="button"
+                        className="dock-btn"
+                        onClick={() => setStructuredModalOpen(true)}
+                        title="粘贴结构化 JSON 清单一键生成竖向泳道页签"
+                        aria-label="结构化生成"
+                        data-testid="dock-structured-generate"
+                      >
+                        <span className="dock-btn-icon" aria-hidden="true">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <rect x="3" y="4" width="18" height="16" rx="2" />
+                            <path d="M9 4v16M15 4v16M3 10h18" />
+                          </svg>
+                        </span>
+                        {isDockExpanded && <span className="dock-btn-text">结构化生成</span>}
+                      </button>
+                    )}
                   </div>
                 </>
               )}
@@ -1469,7 +1576,37 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
             onOpenSearch={() => setQuickSearchOpen(true)}
             showMiniMap={showMiniMap}
             onToggleMiniMap={() => setShowMiniMap((v) => !v)}
+            showCrossings={showCrossings}
+            crossingPairCount={crossingResult?.crossingPairCount ?? 0}
+            onToggleCrossings={() => setShowCrossings((v) => !v)}
+            onOpenInventory={() => setInventoryOpen(true)}
+            hasActiveDiff={Boolean(activeDiff)}
+            onOpenDiff={() => setDiffModalOpen(true)}
           />
+
+          {activeDiff && (
+            <Panel position="top-center" className="canvas-diff-banner" data-testid="canvas-diff-banner">
+              <span>
+                正在对比基线：<strong>{activeDiff.baselineProjectName}</strong>（新增 {activeDiff.added.length} / 修改{' '}
+                {activeDiff.modified.length} / 删除 {activeDiff.removed.length}）
+              </span>
+              <button
+                type="button"
+                className="canvas-diff-banner__btn"
+                onClick={() => setDiffModalOpen(true)}
+              >
+                查看明细
+              </button>
+              <button
+                type="button"
+                className="canvas-diff-banner__btn is-clear"
+                onClick={() => setAppliedDiffTarget(null)}
+                data-testid="banner-clear-diff"
+              >
+                退出对比
+              </button>
+            </Panel>
+          )}
 
           {/* S0 R4：右下角唯一外层堆叠 Panel，负责图例与 MiniMap 垂直避让及单次详情面板宽偏移 */}
           <Panel
@@ -1482,6 +1619,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
               embedded
               activeFilter={activeStatusFilter}
               onToggleFilter={setStatusFilter}
+              onOpenSummary={() => setInventoryOpen(true)}
             />
             {showMiniMap && (
               <MiniMap
@@ -1500,6 +1638,35 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           nodes={nodes}
           edges={edges}
           selectedNodeId={selectedElement?.type === 'node' ? selectedElement.data.id : null}
+        />
+
+        {/* S2 / S3 弹窗与汇总抽屉（Portal 挂 document.body，不进入 PNG 导出） */}
+        {onAppendGeneratedSheet && (
+          <StructuredFlowModal
+            open={structuredModalOpen}
+            readOnly={readOnly}
+            currentSheetCount={sheets?.length ?? 1}
+            onClose={() => setStructuredModalOpen(false)}
+            onConfirmAppendSheet={onAppendGeneratedSheet}
+          />
+        )}
+        <CanvasDiffModal
+          open={diffModalOpen}
+          currentSheetId={activeSheetId || sheetId}
+          currentSheetName={activeSheetName}
+          currentNodes={nodes}
+          activeDiff={activeDiff}
+          onClose={() => setDiffModalOpen(false)}
+          onApplyDiff={(project, targetSheetId) => setAppliedDiffTarget({ project, sheetId: targetSheetId })}
+          onClearDiff={() => setAppliedDiffTarget(null)}
+        />
+        <InventorySummaryDrawer
+          open={inventoryOpen}
+          sheetName={activeSheetName}
+          nodes={nodes}
+          activeFilter={activeStatusFilter}
+          onSelectGlobalFilter={setStatusFilter}
+          onClose={() => setInventoryOpen(false)}
         />
 
         {/* 节点详情面板 */}
@@ -1538,6 +1705,9 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
         />
       )}
     </div>
+    </CanvasDiffOverlayContext.Provider>
+    </EdgeActionsContext.Provider>
+    </EdgeCrossingContext.Provider>
     </SystemStatusFilterContext.Provider>
     </AnnotationBadgeContext.Provider>
   );
@@ -1554,6 +1724,7 @@ export function FlowCanvas({
   activeSheetId,
   onSheetChange,
   onAddSheet,
+  onAppendGeneratedSheet,
   onDeleteSheet,
   onRenameSheet,
   onDuplicateSheet,
@@ -1579,6 +1750,7 @@ export function FlowCanvas({
         activeSheetId={activeSheetId}
         onSheetChange={onSheetChange}
         onAddSheet={onAddSheet}
+        onAppendGeneratedSheet={onAppendGeneratedSheet}
         onDeleteSheet={onDeleteSheet}
         onRenameSheet={onRenameSheet}
         onDuplicateSheet={onDuplicateSheet}

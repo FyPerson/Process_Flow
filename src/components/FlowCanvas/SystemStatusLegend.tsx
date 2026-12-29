@@ -16,6 +16,8 @@ interface Props {
   activeFilter?: SystemStatusFilter | null;
   /** 点击图例项或清除按钮时触发 */
   onToggleFilter?: (filter: SystemStatusFilter | null) => void;
+  /** S3：打开泳道级盘点汇总抽屉 */
+  onOpenSummary?: () => void;
 }
 
 // 当前页的受控 nodes 来自 FlowCanvas。Panel 不在导出图片使用的 viewport 内。
@@ -25,6 +27,7 @@ export function SystemStatusLegend({
   embedded = false,
   activeFilter = null,
   onToggleFilter,
+  onOpenSummary,
 }: Props) {
   const counts = countSystemStatus(nodes);
   if (!counts) return null;
@@ -35,18 +38,31 @@ export function SystemStatusLegend({
     <>
       <div className="system-status-legend__header">
         <strong>系统现状</strong>
-        {interactive && activeFilter ? (
-          <button
-            type="button"
-            className="system-status-legend__clear"
-            onClick={() => onToggleFilter?.(null)}
-            data-testid="system-status-filter-clear"
-          >
-            清除筛选
-          </button>
-        ) : interactive ? (
-          <span className="system-status-legend__hint">点击筛选</span>
-        ) : null}
+        <div className="system-status-legend__actions">
+          {interactive && activeFilter ? (
+            <button
+              type="button"
+              className="system-status-legend__clear"
+              onClick={() => onToggleFilter?.(null)}
+              data-testid="system-status-filter-clear"
+            >
+              清除筛选
+            </button>
+          ) : interactive ? (
+            <span className="system-status-legend__hint">点击筛选</span>
+          ) : null}
+          {onOpenSummary && (
+            <button
+              type="button"
+              className="system-status-legend__summary-btn"
+              onClick={onOpenSummary}
+              title="按泳道汇总系统覆盖率并支持复制 Markdown"
+              data-testid="legend-open-summary"
+            >
+              汇总
+            </button>
+          )}
+        </div>
       </div>
       {SYSTEM_STATUS_OPTIONS.map(({ value, label }) => {
         const key: SystemStatusFilter = value ?? 'unmarked';

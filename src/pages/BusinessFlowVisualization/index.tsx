@@ -94,6 +94,7 @@ export function BusinessFlowVisualization() {
     activeSheetId,
     setActiveSheet,
     addSheet,
+    appendSheet,
     deleteSheet,
     renameSheet,
     duplicateSheet,
@@ -646,6 +647,29 @@ export function BusinessFlowVisualization() {
   const handleExportImage = useCallback(() => runExportImage(false), [runExportImage]);
   const handleExportImageWithLegend = useCallback(() => runExportImage(true), [runExportImage]);
 
+  // S2 R1/R7：结构化生成追加页签（提交点复核最新 canvasWritable）
+  const canvasWritableRef = useRef(false);
+  canvasWritableRef.current = !readOnly;
+
+  const handleAppendGeneratedSheet = useCallback(
+    (sheet: import('../../types/flow').CanvasSheet) => {
+      if (!canvasWritableRef.current) {
+        return { ok: false, error: '当前画布为只读或尚未确认公共画布编辑，无法追加新页签' };
+      }
+      const res = appendSheet(sheet);
+      if (res.ok) {
+        toast.show({
+          key: 'structured-flow-append',
+          severity: 'info',
+          title: `已生成并切换到新页签「${sheet.name}」`,
+          durationMs: 3000,
+        });
+      }
+      return res;
+    },
+    [appendSheet, toast],
+  );
+
   // v1.22.0 3A：批量系统现状标注轻反馈
   const handleBatchSystemStatusFeedback = useCallback(
     (info: {
@@ -1157,6 +1181,7 @@ export function BusinessFlowVisualization() {
             activeSheetId={activeSheetId}
             onSheetChange={setActiveSheet}
             onAddSheet={readOnly ? () => undefined : addSheet}
+            onAppendGeneratedSheet={readOnly ? undefined : handleAppendGeneratedSheet}
             onDeleteSheet={readOnly ? () => undefined : deleteSheet}
             onRenameSheet={readOnly ? () => undefined : renameSheet}
             onDuplicateSheet={readOnly ? undefined : duplicateSheet}

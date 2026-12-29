@@ -106,6 +106,7 @@ export interface UseMultiCanvasReturn {
   // 画布操作
   setActiveSheet: (sheetId: string) => void;
   addSheet: () => string; // 返回新画布 ID
+  appendSheet: (sheet: CanvasSheet) => { ok: boolean; error?: string; sheetId?: string };
   deleteSheet: (sheetId: string) => boolean;
   renameSheet: (sheetId: string, newName: string) => void;
   duplicateSheet: (sheetId: string) => string | null; // 复制画布，返回新画布 ID
@@ -628,6 +629,39 @@ export function useMultiCanvas(
 
     return newId;
   }, [markDirty]);
+
+  // S2 R7：安全追加结构化生成页签（在最新 projectRef 上复核 20 页上限与 ID 唯一性，成功后再切换）
+  const appendSheet = useCallback(
+    (incomingSheet: CanvasSheet): { ok: boolean; error?: string; sheetId?: string } => {
+      const currentProject = projectRef.current || createEmptyProject();
+      if (currentProject.sheets.length >= 20) {
+        return { ok: false, error: '单个项目最多支持 20 个页签，请先清理后再生成' };
+      }
+
+      const existingIds = new Set(currentProject.sheets.map((s) => s.id));
+      let safeId = incomingSheet.id;
+      while (!safeId || existingIds.has(safeId)) {
+        safeId = `s_${newNodeId().slice(2)}`;
+      }
+
+      const safeSheet: CanvasSheet = {
+        ...incomingSheet,
+        id: safeId,
+      };
+
+      const next: MultiCanvasProject = {
+        ...currentProject,
+        sheets: [...currentProject.sheets, safeSheet],
+        activeSheetId: safeId,
+        updatedAt: Date.now(),
+      };
+      projectRef.current = next;
+      setProject(next);
+      markDirty();
+      return { ok: true, sheetId: safeId };
+    },
+    [markDirty],
+  );
 
   // 删除画布
   const deleteSheet = useCallback(
@@ -1278,6 +1312,7 @@ export function useMultiCanvas(
     activeSheetId,
     setActiveSheet,
     addSheet,
+    appendSheet,
     deleteSheet,
     renameSheet,
     duplicateSheet,

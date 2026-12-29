@@ -1,12 +1,34 @@
+import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext.tsx';
 import { LoginPage } from './auth/LoginPage.tsx';
 import { Navigation } from './components/Navigation';
 import { HeaderSlotProvider } from './components/Navigation/HeaderSlotContext';
 import { ToastProvider } from './components/Toast';
-import { AdminPage } from './pages/Admin';
 import { BusinessFlowVisualization } from './pages/BusinessFlowVisualization';
-import { DraftSandbox } from './pages/DraftSandbox';
+
+// S4：路由级懒加载拆包（压低主 bundle；/draft 仍留在 AuthProvider 外，严守反向隔离守门）
+const AdminPage = lazy(() => import('./pages/Admin').then((m) => ({ default: m.AdminPage })));
+const DraftSandbox = lazy(() =>
+  import('./pages/DraftSandbox').then((m) => ({ default: m.DraftSandbox })),
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      style={{
+        flex: 1,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: 'var(--text-muted, #667085)',
+        fontSize: 14,
+      }}
+    >
+      正在加载页面…
+    </div>
+  );
+}
 
 /** /admin 路由 guard：非 admin 重定向 / + alert（前端兜底，服务端 requireFreshAdmin 是真防护） */
 function AdminRoute() {
@@ -15,7 +37,11 @@ function AdminRoute() {
     // 用 Navigate 而非 alert + redirect，避免 alert 阻塞渲染；alert 在 useEffect 里也可，但这里简单走重定向
     return <Navigate to="/" replace />;
   }
-  return <AdminPage />;
+  return (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <AdminPage />
+    </Suspense>
+  );
 }
 
 function AppShell() {
@@ -180,7 +206,11 @@ const appRouter = createBrowserRouter([
   {
     // 把 /draft 提到 AuthProvider 外，完全独立的游客草稿沙箱（同时提供 Data Router 能力以支持 SPA 离页守卫 useBlocker）
     path: '/draft',
-    element: <DraftSandbox />,
+    element: (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <DraftSandbox />
+      </Suspense>
+    ),
   },
   {
     path: '/*',

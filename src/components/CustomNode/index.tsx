@@ -16,6 +16,7 @@ import {
   supportsSystemStatus,
 } from '../../utils/systemStatus';
 import { SystemStatusFilterContext } from '../FlowCanvas/systemStatusFilterContext';
+import { CanvasDiffOverlayContext } from '../FlowCanvas/canvasDiffContext';
 import { formatDeprecatedTooltip } from '../../utils/formatDeprecated';
 import { formatCreatorName } from '../../auth/formatCreatorName';
 import { useAnnotationBadge } from '../NodeDetailPanel/annotationBadgeContext';
@@ -30,6 +31,21 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
   const { setNodes, getNode, getNodes } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const activeStatusFilter = useContext(SystemStatusFilterContext);
+  const diffOverlay = useContext(CanvasDiffOverlayContext);
+  const diffKind = diffOverlay.get(id);
+
+  const renderDiffBadge = () => {
+    if (!diffKind) return null;
+    return (
+      <span
+        className={`canvas-diff-badge is-${diffKind}`}
+        data-diff-kind={diffKind}
+        aria-label={diffKind === 'added' ? '版本对比：新增节点' : '版本对比：修改节点'}
+      >
+        {diffKind === 'added' ? '新增' : '修改'}
+      </span>
+    );
+  };
 
   // 编辑状态
   const [isEditing, setIsEditing] = useState(false);
@@ -727,6 +743,7 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
         {renderContent()}
         {renderDeprecatedBadge()}
         {renderAnnotationBadge()}
+        {renderDiffBadge()}
       </div>
     );
   }
@@ -761,6 +778,7 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
         {renderContent()}
         {renderDeprecatedBadge()}
         {renderAnnotationBadge()}
+        {renderDiffBadge()}
 
         {/* Bottom */}
         <Handle id="bottom" type="source" position={Position.Bottom} style={sourceHandleStyle} />
@@ -791,6 +809,7 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
       {renderContent()}
       {renderDeprecatedBadge()}
       {renderAnnotationBadge()}
+      {renderDiffBadge()}
 
       {/* Bottom */}
       <Handle id="bottom" type="source" position={Position.Bottom} style={sourceHandleStyle} />

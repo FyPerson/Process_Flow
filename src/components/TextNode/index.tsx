@@ -12,6 +12,7 @@ import { FlowNodeData, TextFontKey } from '../../types/flow';
 import { useAuth } from '../../auth/AuthContext';
 import { applyTextResize, canResizeText } from './applyTextResize';
 import { SystemStatusFilterContext } from '../FlowCanvas/systemStatusFilterContext';
+import { CanvasDiffOverlayContext } from '../FlowCanvas/canvasDiffContext';
 
 interface TextNodeProps extends NodeProps {
   style?: CSSProperties;
@@ -66,6 +67,8 @@ export const TextNode = memo(({ id, data, selected }: TextNodeProps) => {
   const { setNodes } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const activeStatusFilter = useContext(SystemStatusFilterContext);
+  const diffOverlay = useContext(CanvasDiffOverlayContext);
+  const diffKind = diffOverlay.get(id);
 
   const fontFamily = FONT_FAMILY_MAP[nodeData.textFontFamily ?? DEFAULT_FONT];
   const fontSize = nodeData.textFontSize ?? DEFAULT_FONT_SIZE;
@@ -146,10 +149,15 @@ export const TextNode = memo(({ id, data, selected }: TextNodeProps) => {
         />
       ))}
       <div
-        style={wrapperStyle}
-        className={`text-node-wrapper${activeStatusFilter ? ' status-filter-dim' : ''}`}
+        style={{ ...wrapperStyle, position: 'relative' }}
+        className={`text-node-wrapper${activeStatusFilter ? ' status-filter-dim' : ''}${diffKind ? ` canvas-diff-node is-${diffKind}` : ''}`}
       >
         <span style={textStyle}>{text}</span>
+        {diffKind && (
+          <span className={`canvas-diff-badge is-${diffKind}`} data-diff-kind={diffKind}>
+            {diffKind === 'added' ? '新增' : '修改'}
+          </span>
+        )}
       </div>
     </>
   );

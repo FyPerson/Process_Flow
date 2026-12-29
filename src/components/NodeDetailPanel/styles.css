@@ -1373,3 +1373,53 @@ select.info-input:disabled {
   align-items: center;
   gap: 6px;
 }
+
+/* S1：走线偏移微调与自适应高度 */
+.edge-offset-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.edge-offset-input {
+  width: 66px;
+  text-align: center;
+  padding: 4px 6px;
+}
+
+.edge-crossing-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #dc2626;
+  line-height: 1.4;
+}
+
+.auto-height-row {
+  margin-top: 8px;
+}
+
+.auto-height-btn {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs, 6px);
+  border: 1px solid var(--border, #dde5ee);
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #182230);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.auto-height-btn:hover:not(:disabled) {
+  background: var(--accent-soft, #e7f6f8);
+  border-color: var(--accent-border, #9fd8df);
+  color: var(--accent, #0f7f8d);
+}
+
+.auto-height-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

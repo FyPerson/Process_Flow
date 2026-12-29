@@ -1,9 +1,10 @@
-import { memo, useState, useRef, useCallback, useEffect } from 'react';
+import { memo, useState, useRef, useCallback, useEffect, useContext } from 'react';
 import { Edge, MarkerType } from '@xyflow/react';
 import { EdgeUpdateParams, EdgeUpdateFields } from '../../types/flow';
 import { EdgeStyleEditor } from './EdgeStyleEditor';
 import { normalizeColor } from '../../utils/colorUtils';
 import { calculateDefaultBgWidth, calculateDefaultBgHeight } from '../../utils/edgeLabelUtils';
+import { EdgeCrossingContext } from '../FlowCanvas/edgeActionsContext';
 import { SelectedElement } from './index';
 
 interface EdgePropertiesPanelProps {
@@ -20,6 +21,8 @@ export const EdgePropertiesPanel = memo(function EdgePropertiesPanel({
     const [edgeColor, setEdgeColor] = useState('#64748b');
     const [edgeWidth, setEdgeWidth] = useState(2);
     const [edgeArrowType, setEdgeArrowType] = useState<'forward' | 'reverse' | 'both' | 'none'>('forward');
+    const [edgeOffset, setEdgeOffset] = useState(0);
+    const edgeCrossing = useContext(EdgeCrossingContext);
 
     // Label Style
     const [edgeLabelFontSize, setEdgeLabelFontSize] = useState(12);
@@ -87,12 +90,19 @@ export const EdgePropertiesPanel = memo(function EdgePropertiesPanel({
                     setEdgeLabelBgHeight(h);
                     setEdgeLabelBgWidthStr(w === 'auto' ? '' : String(w));
                     setEdgeLabelBgHeightStr(h === 'auto' ? '' : String(h));
+                    const rawOff = typeof data.offset === 'number' && Number.isFinite(data.offset) ? Math.round(data.offset) : 0;
+                    setEdgeOffset(rawOff);
                 });
+            } else {
+                // 同一条边在画布上拖动 offset 后同步最新值
+                const data = edge.data || {};
+                const rawOff = typeof data.offset === 'number' && Number.isFinite(data.offset) ? Math.round(data.offset) : 0;
+                queueMicrotask(() => setEdgeOffset(rawOff));
             }
         }
     }, [selectedElement]);
 
-    const commitEdgeChanges = useCallback((overrides: Partial<EdgeUpdateFields> = {}) => {
+    const commitEdgeChanges = useCallback((overrides: Partial<EdgeUpdateFields> & { offset?: number } = {}) => {
         if (selectedElement.type !== 'edge') return;
         const edge = selectedElement.data as Edge;
 
@@ -155,13 +165,14 @@ export const EdgePropertiesPanel = memo(function EdgePropertiesPanel({
                 ...edge.data,
                 bgWidth: isWidthAuto ? 'auto' : bgW,
                 bgHeight: isHeightAuto ? 'auto' : bgH,
+                offset: overrides.offset !== undefined ? overrides.offset : edgeOffset,
             }
         };
 
         onEdgeChange(edge.id, updates);
     }, [
         selectedElement, onEdgeChange,
-        edgeLabel, edgeColor, edgeWidth, edgeArrowType,
+        edgeLabel, edgeColor, edgeWidth, edgeArrowType, edgeOffset,
         edgeLabelFontSize, edgeLabelFontFamily, edgeLabelFontWeight, edgeLabelColor,
         edgeLabelBgColor, edgeLabelOpacity,
         edgeLabelBgWidth, edgeLabelBgHeight
@@ -178,12 +189,24 @@ export const EdgePropertiesPanel = memo(function EdgePropertiesPanel({
         return null; // Or some placeholder
     }
 
+    const selectedEdgeId = (selectedElement.data as Edge).id;
+    const isCrossing = edgeCrossing.crossingEdgeIds.has(selectedEdgeId);
+
+    const handleOffsetChange = (nextVal: number) => {
+        const clamped = Math.max(-500, Math.min(500, Math.round(nextVal)));
+        setEdgeOffset(clamped);
+        commitEdgeChanges({ offset: clamped });
+    };
+
     return (
         <EdgeStyleEditor
             edgeLabel={edgeLabel}
             edgeColor={edgeColor}
             edgeWidth={edgeWidth}
             edgeArrowType={edgeArrowType}
+            edgeOffset={edgeOffset}
+            isCrossing={isCrossing}
+            onOffsetChange={handleOffsetChange}
 
             onLabelChange={(newLabel) => {
                 // 当标签从空变为有内容时，自动设置背景色为 #E0E0E0

@@ -7,6 +7,8 @@ interface EdgeStyleEditorProps {
   edgeColor: string;
   edgeWidth: number;
   edgeArrowType: 'forward' | 'reverse' | 'both' | 'none';
+  edgeOffset: number;
+  isCrossing?: boolean;
 
   onLabelChange: (label: string) => void;
   onCommitLabelChange: () => void;
@@ -15,6 +17,7 @@ interface EdgeStyleEditorProps {
   onWidthChange: (width: number) => void;
   onCommitWidthChange: () => void;
   onArrowTypeChange: (type: 'forward' | 'reverse' | 'both' | 'none') => void;
+  onOffsetChange: (offset: number) => void;
 
   // Label Style Properties
   edgeLabelFontSize: number;
@@ -65,6 +68,8 @@ export const EdgeStyleEditor = memo(function EdgeStyleEditor({
   edgeColor,
   edgeWidth,
   edgeArrowType,
+  edgeOffset,
+  isCrossing = false,
   onLabelChange,
   onCommitLabelChange,
   onColorChange,
@@ -72,6 +77,7 @@ export const EdgeStyleEditor = memo(function EdgeStyleEditor({
   onWidthChange,
   onCommitWidthChange,
   onArrowTypeChange,
+  onOffsetChange,
 
   edgeLabelFontSize,
   edgeLabelFontSizeStr,
@@ -183,6 +189,35 @@ export const EdgeStyleEditor = memo(function EdgeStyleEditor({
               min={1}
               max={10}
             />
+          </div>
+
+          <div className="info-item">
+            <span className="info-label">走线偏移 (px)</span>
+            <div className="edge-offset-controls">
+              <button type="button" className="text-size-btn" onClick={() => onOffsetChange(edgeOffset - 20)} title="减少 20px">-20</button>
+              <button type="button" className="text-size-btn" onClick={() => onOffsetChange(edgeOffset - 5)} title="减少 5px">-5</button>
+              <input
+                type="number"
+                className="info-input edge-offset-input"
+                aria-label="走线偏移量"
+                value={edgeOffset}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v)) onOffsetChange(v);
+                }}
+                onKeyDown={handleKeyDown}
+                min={-500}
+                max={500}
+              />
+              <button type="button" className="text-size-btn" onClick={() => onOffsetChange(edgeOffset + 5)} title="增加 5px">+5</button>
+              <button type="button" className="text-size-btn" onClick={() => onOffsetChange(edgeOffset + 20)} title="增加 20px">+20</button>
+              <button type="button" className="text-size-btn" onClick={() => onOffsetChange(0)} title="重置为 0">重置</button>
+            </div>
+            {isCrossing && (
+              <small className="edge-crossing-hint" role="status">
+                当前连线存在交叉，可微调偏移或在画布中直接拖动连线避让。
+              </small>
+            )}
           </div>
         </div>
       </Card>

@@ -14,6 +14,7 @@ interface NodeStyleEditorProps {
   onWidthChange: (val: number | undefined, str: string) => void;
   onHeightChange: (val: number | undefined, str: string) => void;
   onCommitDimension: () => void;
+  onAutoHeight?: () => void;
 
   // Font
   fontSize: number;
@@ -50,6 +51,7 @@ export const NodeStyleEditor = memo(function NodeStyleEditor({
   onWidthChange,
   onHeightChange,
   onCommitDimension,
+  onAutoHeight,
 
   fontSize,
   fontSizeStr,
@@ -125,6 +127,18 @@ export const NodeStyleEditor = memo(function NodeStyleEditor({
             </div>
           </div>
         </div>
+        {onAutoHeight && (
+          <div className="auto-height-row">
+            <button
+              type="button"
+              className="auto-height-btn"
+              onClick={onAutoHeight}
+              title="按当前宽度、字号和文本行数自动调整高度，防止多行文本裁切"
+            >
+              ↕ 自适应内容高度
+            </button>
+          </div>
+        )}
       </Card>
 
       <Card title="文字">

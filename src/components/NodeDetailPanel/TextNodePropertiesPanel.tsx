@@ -1,5 +1,6 @@
 import { memo, useCallback } from 'react';
 import type { FlowNodeData, NodeUpdateParams, TextAlign, TextFontKey } from '../../types/flow';
+import { estimateNodeHeight } from '../../utils/nodeAutoSize';
 import { Card } from '../ui';
 import type { SelectedElement } from './index';
 
@@ -139,6 +140,30 @@ export const TextNodePropertiesPanel = memo(
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="info-item">
+              <button
+                type="button"
+                className="auto-height-btn"
+                onClick={() => {
+                  const rawW = selectedElement.node?.measured?.width
+                    ?? selectedElement.node?.width
+                    ?? (typeof selectedElement.node?.style?.width === 'number' ? selectedElement.node.style.width : 240);
+                  const recommended = estimateNodeHeight({
+                    text: data.name || '',
+                    width: Number(rawW) || 240,
+                    fontSize,
+                    nodeType: 'text',
+                  });
+                  onNodeChange(data.id, {
+                    style: { ...(selectedElement.node?.style || {}), height: recommended },
+                  });
+                }}
+                title="按当前文本框宽度、字号与行数自动计算高度"
+              >
+                ↕ 自适应内容高度
+              </button>
             </div>
           </div>
         </Card>

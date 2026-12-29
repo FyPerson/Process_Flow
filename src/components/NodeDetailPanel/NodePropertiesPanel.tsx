@@ -12,6 +12,7 @@ import { BufferedInput } from '../common/BufferedInput';
 import { NodeSelector } from './NodeSelector';
 import { Card } from '../ui';
 import { computeAbsoluteNodeCenter, computeCompensatedCenter } from '../FlowCanvas/quickSearchUtils';
+import { estimateNodeHeight } from '../../utils/nodeAutoSize';
 
 interface NodePropertiesPanelProps {
     selectedElement: SelectedElement;
@@ -366,6 +367,26 @@ export const NodePropertiesPanel = memo(function NodePropertiesPanel({
                             if (v !== undefined) commitNodeChanges({}, { height: v });
                         }}
                         onCommitDimension={() => commitNodeChanges()}
+                        onAutoHeight={() => {
+                            if (selectedElement.type !== 'node') return;
+                            const targetNode = currentNode ?? selectedElement.node;
+                            const currentW =
+                                nodeWidth ??
+                                (typeof targetNode?.measured?.width === 'number'
+                                    ? targetNode.measured.width
+                                    : typeof targetNode?.width === 'number'
+                                        ? targetNode.width
+                                        : 180);
+                            const recommended = estimateNodeHeight({
+                                text: nodeName,
+                                width: currentW,
+                                fontSize: nodeFontSize,
+                                nodeType: selectedElement.data.type,
+                            });
+                            setNodeHeight(recommended);
+                            setNodeHeightStr(String(recommended));
+                            commitNodeChanges({}, { height: recommended });
+                        }}
                         // Font
                         fontSize={nodeFontSize}
                         fontSizeStr={nodeFontSizeStr}

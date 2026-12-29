@@ -3,15 +3,15 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   EdgeProps,
-  getSmoothStepPath,
-  getStraightPath,
   useReactFlow,
   useStore,
   type ReactFlowState,
   Position,
 } from '@xyflow/react';
 import { matchesSystemStatusFilterData } from '../../utils/systemStatus';
+import { computeDraggableEdgePath } from '../../utils/edgePath';
 import { SystemStatusFilterContext } from '../FlowCanvas/systemStatusFilterContext';
+import { EdgeActionsContext, EdgeCrossingContext } from '../FlowCanvas/edgeActionsContext';
 import type { FlowNodeData } from '../../types/flow';
 import './styles.css';
 
@@ -52,6 +52,10 @@ export default function DraggableEdge({
   });
 
   const activeStatusFilter = useContext(SystemStatusFilterContext);
+  const edgeCrossing = useContext(EdgeCrossingContext);
+  const edgeActions = useContext(EdgeActionsContext);
+  const isCrossingHighlighted = edgeCrossing.enabled && edgeCrossing.crossingEdgeIds.has(id);
+
   const isDimmedByStatusFilter = useStore((state: ReactFlowState) => {
     if (!activeStatusFilter) return false;
     const s = state.nodeLookup.get(source);
@@ -71,53 +75,25 @@ export default function DraggableEdge({
     setIsSelected(fullEdge?.selected || false);
   }, [fullEdge?.selected]);
 
-  // ...
+  // 持久化 offset 与拖拽期间的局部预览 offset（S0 R2/R4：拖拽期间不污染撤销历史，mouseup 原子提交）
+  const committedOffset = typeof data?.offset === 'number' && Number.isFinite(data.offset) ? data.offset : 0;
+  const [previewOffset, setPreviewOffset] = useState<number | null>(null);
+  const effectiveOffset = previewOffset !== null ? previewOffset : committedOffset;
 
-
-
-  // 从 data 中读取偏移量，如果没有则默认为 0
-  const offset = (data?.offset as number) || 0;
-
-
-  // 计算两个节点之间的实际距离
-  const dx = Math.abs(targetX - sourceX);
-  const dy = Math.abs(targetY - sourceY);
-  const distance = Math.sqrt(dx * dx + dy * dy);
-
-  // 根据距离动态计算路径，避免节点距离过近时路径重叠
-  // 路径正常从 source 到 target，markerEnd 会在路径终点（target 位置），markerStart 会在路径起点（source 位置）
-  const { edgePath, labelX, labelY } = useMemo(() => {
-    // 如果距离非常近（小于 30px），使用直线路径
-    if (distance < 30) {
-      const [path, labelX, labelY] = getStraightPath({
-        sourceX: sourceX,
-        sourceY: sourceY,
-        targetX: targetX,
-        targetY: targetY,
-      });
-      return { edgePath: path, labelX, labelY };
-    }
-
-    // 根据距离动态调整 offset
-    let dynamicOffset = 20 + offset;
-    if (distance < 50) {
-      // 距离较近，减小 offset，避免路径重叠
-      dynamicOffset = Math.max(5, Math.min(distance / 2.5, 20 + offset));
-    }
-
-    // 使用平滑路径
-    const [path, labelX, labelY] = getSmoothStepPath({
-      sourceX: sourceX, // 从 source 开始
-      sourceY: sourceY,
-      sourcePosition: sourcePosition,
-      targetX: targetX, // 到 target 结束
-      targetY: targetY,
-      targetPosition: targetPosition,
-      borderRadius: 0,
-      offset: dynamicOffset,
-    });
-    return { edgePath: path, labelX, labelY };
-  }, [sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, offset, distance]);
+  // 路径计算严格复用公共纯函数 computeDraggableEdgePath（S0 R4 与交叉检测 100% 同源）
+  const { edgePath, labelX, labelY } = useMemo(
+    () =>
+      computeDraggableEdgePath({
+        sourceX,
+        sourceY,
+        targetX,
+        targetY,
+        sourcePosition,
+        targetPosition,
+        offset: effectiveOffset,
+      }),
+    [sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, effectiveOffset],
+  );
 
   // 直接从 fullEdge 读取样式，确保获取最新值
   // 优先使用 props，然后使用 edge 对象中的值
@@ -293,31 +269,41 @@ export default function DraggableEdge({
   // 判断连线的主要方向
   const isHorizontalFlow = sourcePosition === Position.Left || sourcePosition === Position.Right;
 
-  // 拖拽逻辑 - 使用 useState 来追踪拖拽状态以便在渲染中使用
-  const [isDragging, setIsDragging] = useState(false);
+  // 事务化拖拽逻辑（S0 R1/R2/R4）：单 rAF 节流预览 + mouseup/卸载清理 + 权限复核 + 原子提交
   const draggingRef = useRef(false);
   const lastPosRef = useRef(0);
+  const startOffsetRef = useRef(0);
+  const draftOffsetRef = useRef(0);
+  const rafIdRef = useRef<number | null>(null);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+
+  const dataReadOnlyRef = useRef(Boolean((data as { readOnly?: boolean })?.readOnly));
+  const edgeActionsRef = useRef(edgeActions);
+
+  const isReadOnlyNow = useCallback(
+    () => dataReadOnlyRef.current || (edgeActionsRef.current?.isReadOnly() ?? false),
+    [],
+  );
+
+  useEffect(() => {
+    const nextDataReadOnly = Boolean((data as { readOnly?: boolean })?.readOnly);
+    dataReadOnlyRef.current = nextDataReadOnly;
+    edgeActionsRef.current = edgeActions;
+    // S5 R2：只读权限生效时主动终止在途拖拽事务，防止恢复可写后提交旧草稿
+    if (nextDataReadOnly || edgeActions?.isReadOnly()) {
+      cleanupDragRef.current?.();
+    }
+  }, [data, edgeActions]);
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+    };
+  }, []);
 
   const onMouseDown = useCallback(
     (evt: React.MouseEvent) => {
-      // 只读模式：直接吞掉拖动 offset 操作（仍允许选中样式）
-      if ((data as { readOnly?: boolean })?.readOnly) {
-        evt.stopPropagation();
-        // 仍允许选中
-        setEdges((edges) =>
-          edges.map((e) => ({
-            ...e,
-            selected: e.id === id,
-          })),
-        );
-        return;
-      }
-      // 阻止冒泡，防止画布拖拽
-      evt.stopPropagation();
-      // 阻止默认行为
-      evt.preventDefault();
-
-      // 1. 手动选中当前连线（实现点击即选中）
+      // 1. 始终允许点击选中
       setEdges((edges) =>
         edges.map((e) => ({
           ...e,
@@ -325,58 +311,98 @@ export default function DraggableEdge({
         })),
       );
 
-      // 2. 立即开始拖拽
-      draggingRef.current = true;
-      setIsDragging(true); // 触发重渲染以更新样式
-      // 记录初始鼠标位置
-      lastPosRef.current = isHorizontalFlow ? evt.clientX : evt.clientY;
+      // 只读模式：吞掉拖动 offset 操作（每次实时直查权限，消除 effect 窗口期）
+      if (isReadOnlyNow()) {
+        evt.stopPropagation();
+        return;
+      }
 
-      // 添加拖拽中的视觉反馈
+      evt.stopPropagation();
+      evt.preventDefault();
+
+      // 若残留上一次未结束监听，先清理
+      cleanupDragRef.current?.();
+
+      draggingRef.current = true;
+      lastPosRef.current = isHorizontalFlow ? evt.clientX : evt.clientY;
+      startOffsetRef.current = committedOffset;
+      draftOffsetRef.current = committedOffset;
+
       const handleElement = evt.currentTarget as HTMLElement;
       const originalTransform = handleElement.style.transform;
 
-      const onMouseMove = (moveEvt: MouseEvent) => {
-        if (!draggingRef.current) return;
-
-        const currentPos = isHorizontalFlow ? moveEvt.clientX : moveEvt.clientY;
-        const zoom = getZoom();
-        // 计算移动距离，除以缩放比例以保持一致
-        const diff = (currentPos - lastPosRef.current) / zoom;
-
-        lastPosRef.current = currentPos;
-
-        // 使用 requestAnimationFrame 优化性能，使拖拽更流畅
-        requestAnimationFrame(() => {
-          setEdges((edges) =>
-            edges.map((e) => {
-              if (e.id === id) {
-                const currentOffset = (e.data?.offset as number) || 0;
-                return {
-                  ...e,
-                  data: { ...e.data, offset: currentOffset + diff },
-                };
-              }
-              return e;
-            }),
-          );
-        });
+      const cancelPendingRaf = () => {
+        if (rafIdRef.current !== null) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = null;
+        }
       };
 
-      const onMouseUp = () => {
+      const onMouseMove = (moveEvt: MouseEvent) => {
+        if (!draggingRef.current) return;
+        if (isReadOnlyNow()) {
+          // S5 R2：拖动期间权限转为只读，立即终止整个事务并清理草稿与监听
+          finishDrag(false);
+          return;
+        }
+
+        const currentPos = isHorizontalFlow ? moveEvt.clientX : moveEvt.clientY;
+        const zoom = getZoom() || 1;
+        const diff = (currentPos - lastPosRef.current) / zoom;
+        lastPosRef.current = currentPos;
+        draftOffsetRef.current = Math.max(-500, Math.min(500, draftOffsetRef.current + diff));
+
+        if (rafIdRef.current === null) {
+          rafIdRef.current = requestAnimationFrame(() => {
+            rafIdRef.current = null;
+            if (!draggingRef.current || isReadOnlyNow()) {
+              if (draggingRef.current && isReadOnlyNow()) finishDrag(false);
+              return;
+            }
+            setPreviewOffset(Math.round(draftOffsetRef.current));
+          });
+        }
+      };
+
+      const finishDrag = (shouldCommit: boolean) => {
+        if (!draggingRef.current) return;
         draggingRef.current = false;
-        setIsDragging(false);
-        // 恢复拖拽手柄的样式
+        cancelPendingRaf();
         if (handleElement) {
           handleElement.style.transform = originalTransform;
         }
         document.removeEventListener('mousemove', onMouseMove);
         document.removeEventListener('mouseup', onMouseUp);
+        window.removeEventListener('blur', onWindowBlur);
+        cleanupDragRef.current = null;
+
+        const finalOffset = Math.round(draftOffsetRef.current);
+        const moved = Math.abs(finalOffset - startOffsetRef.current) > 0.5;
+        draftOffsetRef.current = startOffsetRef.current;
+        setPreviewOffset(null);
+
+        if (!shouldCommit || !moved || isReadOnlyNow()) {
+          return;
+        }
+
+        if (edgeActionsRef.current) {
+          edgeActionsRef.current.commitEdgeOffset(id, finalOffset);
+        } else {
+          setEdges((edges) =>
+            edges.map((e) => (e.id === id ? { ...e, data: { ...e.data, offset: finalOffset } } : e)),
+          );
+        }
       };
 
+      const onMouseUp = () => finishDrag(true);
+      const onWindowBlur = () => finishDrag(false);
+
+      cleanupDragRef.current = () => finishDrag(false);
       document.addEventListener('mousemove', onMouseMove);
       document.addEventListener('mouseup', onMouseUp);
+      window.addEventListener('blur', onWindowBlur);
     },
-    [id, setEdges, getZoom, isHorizontalFlow, data],
+    [id, setEdges, getZoom, isHorizontalFlow, committedOffset, isReadOnlyNow],
   );
 
   // 判断箭头方向，用于反转动画
@@ -417,6 +443,17 @@ export default function DraggableEdge({
     >
       {/* 实际显示的连线，传入 markerStart 和 markerEnd */}
       <BaseEdge path={edgePath} markerEnd={markerEnd} markerStart={markerStart} style={edgeStyle} />
+
+      {/* S1 R6：交叉线高亮独立无交互叠加图层，不污染 BaseEdge 内联 style，PNG 导出期 display:none 彻底隔离 */}
+      {isCrossingHighlighted && (
+        <path
+          d={edgePath}
+          fill="none"
+          className="edge-crossing-overlay"
+          pointerEvents="none"
+          data-crossing-edge-id={id}
+        />
+      )}
 
       <EdgeLabelRenderer>
         {/* 连线文字 (如果存在) - 放在拖拽手柄前面，确保文字在上层 */}
