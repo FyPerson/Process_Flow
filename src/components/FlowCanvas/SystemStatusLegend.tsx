@@ -18,6 +18,8 @@ interface Props {
   onToggleFilter?: (filter: SystemStatusFilter | null) => void;
   /** S3：打开泳道级盘点汇总抽屉 */
   onOpenSummary?: () => void;
+  /** v1.23.2：就地收起右下角图例卡 */
+  onCollapse?: () => void;
 }
 
 // 当前页的受控 nodes 来自 FlowCanvas。Panel 不在导出图片使用的 viewport 内。
@@ -28,6 +30,7 @@ export function SystemStatusLegend({
   activeFilter = null,
   onToggleFilter,
   onOpenSummary,
+  onCollapse,
 }: Props) {
   const counts = countSystemStatus(nodes);
   if (!counts) return null;
@@ -60,6 +63,18 @@ export function SystemStatusLegend({
               data-testid="legend-open-summary"
             >
               汇总
+            </button>
+          )}
+          {onCollapse && (
+            <button
+              type="button"
+              className="system-status-legend__collapse-btn"
+              onClick={onCollapse}
+              title="收起系统现状面板"
+              aria-label="收起系统现状面板"
+              data-testid="legend-collapse-btn"
+            >
+              −
             </button>
           )}
         </div>

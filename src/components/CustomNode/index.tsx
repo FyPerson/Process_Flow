@@ -63,8 +63,14 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
   // 对于判断节点和数据节点，从 data.backgroundColor 读取（不保存在 style 中，避免应用到外层容器）
   // 对于其他节点，从 style 中读取
   // 仅改变渲染结果，不向节点样式或 SVG 底色字段回写状态颜色。
+  // v1.23.2：系统现状控制底色与虚实线；若节点显式设置了角色边框色（nodeStyle.borderColor），优先保留角色边框色，未设置时仍用现状默认边框色。
   const statusColors = nodeData.systemStatus && supportsSystemStatus(nodeData.type)
     ? SYSTEM_STATUS_COLORS[nodeData.systemStatus] : undefined;
+  const customBorderColor =
+    typeof nodeStyle?.borderColor === 'string' && nodeStyle.borderColor.trim().length > 0
+      ? nodeStyle.borderColor.trim()
+      : undefined;
+  const effectiveStatusStroke = customBorderColor || statusColors?.borderColor;
   let backgroundColor: string | null = null;
   if (nodeData.type === 'decision' || nodeData.type === 'data') {
     backgroundColor = statusColors?.backgroundColor || nodeData.backgroundColor || null;
@@ -333,7 +339,7 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
     // 保留原始 border / background 简写，清除标注时由 CSS 恢复。
     ...(statusColors && {
       '--status-fill': statusColors.backgroundColor,
-      '--status-stroke': statusColors.borderColor,
+      '--status-stroke': effectiveStatusStroke,
       '--status-line': statusColors.borderStyle,
     }),
   };
@@ -528,7 +534,7 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
             <polygon
               points="50,0 100,50 50,100 0,50"
               fill={backgroundColor || `url(#decisionGradient-${id})`}
-              stroke={statusColors?.borderColor || (nodeStyle?.borderColor as string) || '#cbd5e1'}
+              stroke={effectiveStatusStroke || '#cbd5e1'}
               strokeDasharray={statusColors?.borderStyle === 'dashed' ? '4 3' : undefined}
               strokeWidth={nodeStyle?.borderWidth ? `${nodeStyle.borderWidth}px` : '1px'}
               strokeLinecap="round"
@@ -603,7 +609,7 @@ export const CustomNode = memo(({ id, data, selected, style }: CustomNodeProps) 
               rx="8"
               ry="8"
               fill={backgroundColor || `url(#dataGradient-${id})`}
-              stroke={statusColors?.borderColor || (nodeStyle?.borderColor as string) || '#cbd5e1'}
+              stroke={effectiveStatusStroke || '#cbd5e1'}
               strokeDasharray={statusColors?.borderStyle === 'dashed' ? '4 3' : undefined}
               strokeWidth={nodeStyle?.borderWidth ? `${nodeStyle.borderWidth}px` : '1px'}
               strokeLinecap="round"

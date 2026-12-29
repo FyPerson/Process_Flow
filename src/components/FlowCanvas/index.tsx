@@ -1041,7 +1041,45 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
   const canLayout = canLayoutNodes(nodes, user, !readOnly);
   // P2：悬浮左侧 Dock（默认 50px 图标条，点击首项切 164px 展开态；只读态整条不渲染）
   const [isDockExpanded, setIsDockExpanded] = useState(false);
-  const [showMiniMap, setShowMiniMap] = useState(true);
+  // v1.23.2：右下角缩略图与系统现状面板支持就地收起/还原，并在 localStorage 记住本机偏好（纯视图态，0 dirty）
+  const [showMiniMap, setShowMiniMap] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('bf-ui-show-minimap');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [showLegend, setShowLegend] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('bf-ui-show-legend');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const toggleMiniMap = useCallback(() => {
+    setShowMiniMap((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('bf-ui-show-minimap', next ? '1' : '0');
+      } catch {
+        // 忽略受限存储环境错误
+      }
+      return next;
+    });
+  }, []);
+  const toggleLegend = useCallback(() => {
+    setShowLegend((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('bf-ui-show-legend', next ? '1' : '0');
+      } catch {
+        // 忽略受限存储环境错误
+      }
+      return next;
+    });
+  }, []);
   const [showCrossings, setShowCrossings] = useState(false);
   const [structuredModalOpen, setStructuredModalOpen] = useState(false);
   const [diffModalOpen, setDiffModalOpen] = useState(false);
@@ -1575,7 +1613,7 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
           <CanvasControlBar
             onOpenSearch={() => setQuickSearchOpen(true)}
             showMiniMap={showMiniMap}
-            onToggleMiniMap={() => setShowMiniMap((v) => !v)}
+            onToggleMiniMap={toggleMiniMap}
             showCrossings={showCrossings}
             crossingPairCount={crossingResult?.crossingPairCount ?? 0}
             onToggleCrossings={() => setShowCrossings((v) => !v)}
@@ -1608,27 +1646,71 @@ const FlowCanvasContent = memo(function FlowCanvasContent({
             </Panel>
           )}
 
-          {/* S0 R4：右下角唯一外层堆叠 Panel，负责图例与 MiniMap 垂直避让及单次详情面板宽偏移 */}
+          {/* S0 R4 + v1.23.2：右下角唯一外层堆叠 Panel，支持系统现状卡与缩略图各自就地收起与紧凑胶囊还原 */}
           <Panel
             position="bottom-right"
             className={`canvas-bottom-right-stack${panelVisible ? ' with-detail-panel' : ''}`}
           >
-            <SystemStatusLegend
-              nodes={nodes}
-              panelVisible={panelVisible}
-              embedded
-              activeFilter={activeStatusFilter}
-              onToggleFilter={setStatusFilter}
-              onOpenSummary={() => setInventoryOpen(true)}
-            />
-            {showMiniMap && (
-              <MiniMap
-                className="canvas-minimap"
-                pannable
-                zoomable
-                nodeColor={getMiniMapNodeColor}
-                maskColor="rgba(244, 247, 251, 0.72)"
+            {showLegend && (
+              <SystemStatusLegend
+                nodes={nodes}
+                panelVisible={panelVisible}
+                embedded
+                activeFilter={activeStatusFilter}
+                onToggleFilter={setStatusFilter}
+                onOpenSummary={() => setInventoryOpen(true)}
+                onCollapse={toggleLegend}
               />
+            )}
+            {showMiniMap && (
+              <div className="canvas-minimap-wrap" data-testid="canvas-minimap-wrap">
+                <button
+                  type="button"
+                  className="canvas-minimap-collapse-btn"
+                  onClick={toggleMiniMap}
+                  title="收起缩略图"
+                  aria-label="收起缩略图"
+                  data-testid="minimap-collapse-btn"
+                >
+                  −
+                </button>
+                <MiniMap
+                  className="canvas-minimap"
+                  pannable
+                  zoomable
+                  nodeColor={getMiniMapNodeColor}
+                  maskColor="rgba(244, 247, 251, 0.72)"
+                />
+              </div>
+            )}
+            {((hasStatusAnnotations && !showLegend) || !showMiniMap) && (
+              <div className="canvas-bottom-right-pills" data-testid="bottom-right-restore-pills">
+                {hasStatusAnnotations && !showLegend && (
+                  <button
+                    type="button"
+                    className={`canvas-br-pill${activeStatusFilter ? ' is-filtered' : ''}`}
+                    onClick={toggleLegend}
+                    title={activeStatusFilter ? '当前正处于系统现状筛选中，点击展开图例面板' : '展开系统现状面板'}
+                    data-testid="legend-expand-pill"
+                  >
+                    {activeStatusFilter && <span className="canvas-br-pill__dot" aria-hidden="true" />}
+                    <span>{activeStatusFilter ? '系统现状 · 筛选中' : '系统现状'}</span>
+                    <span className="canvas-br-pill__chev" aria-hidden="true">▸</span>
+                  </button>
+                )}
+                {!showMiniMap && (
+                  <button
+                    type="button"
+                    className="canvas-br-pill"
+                    onClick={toggleMiniMap}
+                    title="展开缩略图"
+                    data-testid="minimap-expand-pill"
+                  >
+                    <span>缩略图</span>
+                    <span className="canvas-br-pill__chev" aria-hidden="true">▸</span>
+                  </button>
+                )}
+              </div>
             )}
           </Panel>
         </ReactFlow>
