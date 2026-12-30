@@ -9,3 +9,5 @@ const randomShortId = customAlphabet(ALPHABET, RANDOM_LEN);
 export const newNodeId = () => `n_${randomShortId()}`;
 export const newGroupId = () => `g_${randomShortId()}`;
 export const newEdgeId = () => `e_${randomShortId()}`;
+export const newStrokeId = () => `stk_${randomShortId()}`;
+export const newSketchSessionId = () => `sks_${randomShortId()}`;

@@ -134,6 +134,10 @@ export function Navigation() {
             流程图
           </Link>
 
+          <Link to="/sketch" className={`nav-link ${isActive('/sketch') ? 'active' : ''}`}>
+            手绘白板
+          </Link>
+
           {user?.role === 'admin' && (
             <Link to="/admin" className={`nav-link ${isActive('/admin') ? 'active' : ''}`}>
               管理后台

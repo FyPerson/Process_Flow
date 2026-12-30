@@ -1,5 +1,12 @@
 import { lazy, Suspense } from 'react';
-import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router-dom';
+import {
+  createBrowserRouter,
+  Navigate,
+  Outlet,
+  Route,
+  RouterProvider,
+  Routes,
+} from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext.tsx';
 import { LoginPage } from './auth/LoginPage.tsx';
 import { Navigation } from './components/Navigation';
@@ -11,6 +18,9 @@ import { BusinessFlowVisualization } from './pages/BusinessFlowVisualization';
 const AdminPage = lazy(() => import('./pages/Admin').then((m) => ({ default: m.AdminPage })));
 const DraftSandbox = lazy(() =>
   import('./pages/DraftSandbox').then((m) => ({ default: m.DraftSandbox })),
+);
+const TouchSketchPage = lazy(() =>
+  import('./pages/TouchSketch').then((m) => ({ default: m.TouchSketchPage })),
 );
 
 function RouteLoadingFallback() {
@@ -26,6 +36,43 @@ function RouteLoadingFallback() {
       }}
     >
       正在加载页面…
+    </div>
+  );
+}
+
+/** 懒加载路由资源异常兜底（会议室大屏长开遇版本更新或断网时提供中文重试入口） */
+function RouteErrorFallback() {
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 12,
+        padding: 24,
+        color: 'var(--text-primary, #1f2937)',
+        background: 'var(--bg-app, #f4f7fb)',
+        fontSize: 15,
+      }}
+    >
+      <div>页面资源加载失败（可能已发布新版本或网络波动），请刷新页面重试。</div>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        style={{
+          padding: '8px 18px',
+          borderRadius: 8,
+          border: '1px solid #0f766e',
+          background: '#0f766e',
+          color: '#ffffff',
+          cursor: 'pointer',
+          fontSize: 14,
+        }}
+      >
+        刷新页面
+      </button>
     </div>
   );
 }
@@ -213,11 +260,29 @@ const appRouter = createBrowserRouter([
     ),
   },
   {
-    path: '/*',
+    // 无路径共享父路由：保证 /sketch 与主应用 /* 共享 AuthProvider 与 ToastProvider（SPA 切页零重鉴权），
+    // 同时让 /sketch 绕过 AppShell 登录拦截直接匿名手绘，并完整保留主应用纵向 flex 容器
     element: (
       <AuthProvider>
         {/* Day 4 F-8 + H2：ToastProvider 挂应用根，所有页面 useToast() 可用 */}
         <ToastProvider>
+          <Outlet />
+        </ToastProvider>
+      </AuthProvider>
+    ),
+    children: [
+      {
+        path: '/sketch',
+        errorElement: <RouteErrorFallback />,
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <TouchSketchPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: '/*',
+        element: (
           <div
             style={{
               height: '100%',
@@ -228,9 +293,9 @@ const appRouter = createBrowserRouter([
           >
             <AppShell />
           </div>
-        </ToastProvider>
-      </AuthProvider>
-    ),
+        ),
+      },
+    ],
   },
 ]);
 

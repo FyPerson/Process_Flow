@@ -1,0 +1,72 @@
+{
+  "verdict": "allow_with_conditions",
+  "summary": "静态审查未发现 critical/high 缺陷，结论为有条件放行。\n1. 路由接入：/sketch 与 /* 共享 AuthProvider/ToastProvider，/draft 仍在 AuthProvider 外，主应用纵向 flex 容器保留，未见阻断问题。\n2. 导出：Codex R4–R6 的修复在所给代码中成立，尺寸不变量、返回尺寸一致性、XML 转义和 URL 回收均未见实质遗漏。\n3. 会话与存储：仍有 2 个中等问题。一是损坏存档改为 fail-closed 后，状态机没有给出“保留当前新稿并覆盖损坏记录”的闭环，新稿会持续保存失败。二是清场时记录若已被其他窗口删除，会被误判为接管冲突，刚清空的画布重新进入冲突态并拦截离页。\n其余为低优先级的健壮性与提示问题。TouchSketch 页面组件（effect 执行器与 UI）未送审，涉及调用方的结论均已注明前提。建议放行前修复或确认 R1、R2。",
+  "issues": [
+    {
+      "id": "R1",
+      "severity": "medium",
+      "location": "src/pages/TouchSketch/sketchSession.ts：initSketchSession 的 corrupt 分支、AUTH_RESOLVED 的 latestSaved 非 ok 分支、STORAGE_WRITE_RESULT 末尾通用失败分支；src/pages/TouchSketch/persistence.ts：writeSketchOwned 的 corrupt 分支",
+      "evidence": "initSketchSession 遇 corrupt 时返回 phase=ready，提示“已损坏，已为你开启空白画布”。此后 write_storage(explicitForce:false) 会被 writeSketchOwned 以 corrupt_storage 拒绝。STORAGE_WRITE_RESULT 对 corrupt_storage 没有专门处理，只置 saveState='failed'，phase 仍为 ready，也不更新 corruptNotice。AUTH_RESOLVED 遇 corrupt 同样进入 ready 并发起非强制写入，且不设置任何损坏提示。writeSketchOwned 的文案为“请先清空大屏或显式确认后再保存”，但 reducer 中能强制写入的只有 BANNER_KEEP_CURRENT_AND_OVERWRITE 和 BANNER_RESTORE_REMOTE，而 corrupt 路径不会进入对应的 awaiting_choice 分流态。",
+      "problem": "复现路径：本地存在损坏或 unsupported_version 记录 → 打开 /sketch → 绘制新内容。此后每次自动保存都失败，evaluateLeaveAttempt 也会以 save_failed 拦截离页。状态机内能解除该状态的明确路径是清场，而清场会丢弃刚画的新稿。运行中途记录变为损坏时结果相同。用户看到“已开启空白画布”，会以为可以正常使用，但浏览器崩溃或断电时整场草稿无法恢复。导出 PNG 和转正仍可作为补救，因此定为 medium。若页面组件已在 ready+corrupt 时提供“保留当前新稿”按钮并派发 BANNER_KEEP_CURRENT_AND_OVERWRITE，本项可降为 low，但材料中看不到。",
+      "suggestion": "为 corrupt_storage 建立显式分流。例如在 STORAGE_WRITE_RESULT 收到 corrupt_storage 时进入 awaiting_choice（可新增 reason:'corrupt'），或保持 ready 但设置专用状态，由 UI 提供“保留当前新稿并覆盖损坏存档”，派发 BANNER_KEEP_CURRENT_AND_OVERWRITE。storage_read_error 不应提供该覆盖入口。AUTH_RESOLVED 遇 corrupt 时应同步设置 corruptNotice。补充回归用例：损坏存档 → 绘制 → 写入被拒 → 显式保留 → 写入成功且内容未丢。"
+    },
+    {
+      "id": "R2",
+      "severity": "medium",
+      "location": "src/pages/TouchSketch/sketchSession.ts：CONFIRM_CLEAR_SCREEN 的 owned_only 分支、STORAGE_WRITE_RESULT 的冲突分支；src/pages/TouchSketch/persistence.ts：removeSketchOwned",
+      "evidence": "CONFIRM_CLEAR_SCREEN 中 shouldRemove = sameTabRecordExists || state.hasOwnedLocalRecord || isConfirmedCorruptRecord。latestSaved 为 empty 且 hasOwnedLocalRecord=true 时，仍会发出 explicitForce=false、hadOwnedRecord=true 的 remove_storage。removeSketchOwned 对“hasOwnedLocalRecord && current.status==='empty'”返回 conflict_deleted_remotely。STORAGE_WRITE_RESULT 只对 wasRemoval 且 conflict_takeover 做了特殊处理，conflict_deleted_remotely 落入通用分支，置为 awaiting_choice/takeover 与 saveState='failed'。",
+      "problem": "复现路径：窗口 A 已保存草稿 → 窗口 B 清除全部存储 → A 收到事件进入 takeover（hasOwnedLocalRecord 仍为 true）→ 用户在 A 点击清场并确认。此时记录已不存在，清场目标已经达成，但刚清空的画布又进入“被接管”冲突态。shouldRegisterBeforeUnload 会返回 true，evaluateLeaveAttempt 会以 conflict_takeover 拦截离页。用户需再清场一次或处理横幅才能恢复，不会永久卡死，也不会丢数据，但会破坏“清空退出”流程。",
+      "suggestion": "删除操作应按幂等处理。可让 removeSketchOwned 在 current.status==='empty' 时直接返回 { ok: true }；或在 STORAGE_WRITE_RESULT 中把 wasRemoval 且 conflict_deleted_remotely 视为删除成功，置为 clean 并清空 pendingClearRemoval。若走离页重试路径，evaluateLeaveAttempt 的 conflict_deleted_remotely 在 pendingClearRemoval 非空时也应同样处理。补充“远端已删除后本窗清场”的回归用例。"
+    },
+    {
+      "id": "R3",
+      "severity": "low",
+      "location": "src/pages/TouchSketch/sketchSession.ts：REQUEST_CLEAR_SCREEN、EXTERNAL_STORAGE_EVENT 的 nextClearMode、CONFIRM_CLEAR_SCREEN 的 isConfirmedCorruptRecord；initSketchSession 的 corrupt 文案",
+      "evidence": "ClearConfirmMode 只有 none / self_only / has_other_session。latestSaved 为 corrupt（含 unsupported_version）时，REQUEST_CLEAR_SCREEN 进入 self_only；确认 owned_only 后以 explicitForce=true 删除。initSketchSession 对所有 corrupt 原因（含 unsupported_version 与 storage_read_error）统一提示“草稿已损坏”。",
+      "problem": "归属未知的损坏记录或更高版本记录，会在“仅清本窗口”语义的确认下被强制删除，状态机没有向 UI 传递“还将删除一份无法识别的存档”的信息。这与“用户显式确认清理损坏记录”的设计意图不完全一致。版本不兼容和临时读取异常也被误报为损坏。目前只有 version 1，实际影响有限。",
+      "suggestion": "新增 clearConfirmMode（如 'corrupt_record'）或在状态中保留 corruptReason，由确认弹窗明示将删除无法识别的存档。对 unsupported_version、storage_read_error 与真实损坏分别给出文案。"
+    },
+    {
+      "id": "R4",
+      "severity": "low",
+      "location": "src/pages/TouchSketch/sketchSession.ts：CONVERT_SUCCESS / CONVERT_FAIL 分支",
+      "evidence": "CONFIRM_CLEAR_SCREEN 会将 converting 复位为 false 并递增 epoch，说明清场可能发生在转正进行中。但 CONVERT_SUCCESS 只携带 canvasId，既不检查 state.converting，也不比对 epoch 或 sessionId，直接设置 convertedBannerCanvasId、发出 write_storage 与 allow_leave。AUTH_RESOLVED 则有 expectedEpoch 防护。",
+      "problem": "若转正请求在途时用户清场（尤其是清场并退出登录），迟到的成功回调会作用于新会话：把旧画布的转正标记挂到空白画布上，并把下一位使用者带到 /?canvasId=旧画布。迟到的 CONVERT_FAIL 也可能错误解除新一轮转正的锁定。是否可触发取决于未送审的页面组件是否已做令牌校验或请求中止；若组件没有防护，建议按 medium 处理。",
+      "suggestion": "在 CONVERT_START 记录转正令牌（epoch 或 sessionId），CONVERT_SUCCESS / CONVERT_FAIL 携带该令牌，不匹配或 converting=false 时直接忽略。补充“转正在途 → 清场 → 迟到成功”的用例。"
+    },
+    {
+      "id": "R5",
+      "severity": "low",
+      "location": "src/pages/TouchSketch/sketchSession.ts：STORAGE_WRITE_RESULT 成功分支、EXTERNAL_STORAGE_EVENT、evaluateLeaveAttempt",
+      "evidence": "清场删除因 storage_error 失败后 pendingClearRemoval 会保留，USER_EDIT 可继续把 saveState 置为 dirty。之后删除重试成功时，STORAGE_WRITE_RESULT(wasRemoval) 无条件置为 clean；evaluateLeaveAttempt 的 ok 分支在 pendingClearRemoval 非空时也置为 clean 并放行。另外，EXTERNAL_STORAGE_EVENT 和 evaluateLeaveAttempt 的冲突分支转入 awaiting_choice 时不清除 pendingClearRemoval，与 STORAGE_WRITE_RESULT 冲突分支的处理不一致。损坏记录场景下该上下文的 scope 为 all_storage。",
+      "problem": "若执行器先重试删除，删除成功会把新会话中尚未落盘的编辑标记为 clean，这些编辑可能不再触发保存。残留的 all_storage 上下文若在其他窗口写入有效新稿后重试，还可能强制删除该新稿。两者都以 removeItem 先失败为前提，且依赖未送审的执行器行为，概率很低。",
+      "suggestion": "删除成功且 hasUserEdits=true 时保持 dirty 并触发一次写入。所有转入 awaiting_choice 的分支统一清除 pendingClearRemoval。因损坏记录产生的重试应重新读取并确认仍为损坏后再强制删除，不要沿用无条件的 all_storage。"
+    },
+    {
+      "id": "R6",
+      "severity": "low",
+      "location": "src/pages/TouchSketch/sketchSession.ts：BANNER_RESTORE_REMOTE 非 ok 分支、BANNER_KEEP_CURRENT_AND_OVERWRITE 分支",
+      "evidence": "BANNER_RESTORE_REMOTE 失败时设置 corruptNotice，内容为“……可点击「保留当前新稿」继续保存”。BANNER_KEEP_CURRENT_AND_OVERWRITE 返回的状态展开 ...state，但没有重置 corruptNotice。",
+      "problem": "用户按提示点击“保留当前新稿”后，phase 已恢复 ready，但旧提示仍留在状态中，继续引导点击一个已处理的操作，需手动关闭。只影响提示，不影响数据。",
+      "suggestion": "在 BANNER_KEEP_CURRENT_AND_OVERWRITE 的返回状态中加入 corruptNotice: null。"
+    },
+    {
+      "id": "R7",
+      "severity": "low",
+      "location": "src/App.tsx：appRouter 路由定义与 TouchSketchPage 懒加载",
+      "evidence": "/sketch 使用 React.lazy 加载带哈希的独立 chunk，所在路由及无路径父路由均未配置 errorElement，材料中也没有其他错误边界。",
+      "problem": "会议室大屏页面可能长时间不刷新。若期间发布新版本且旧 chunk 被移除，或网络短暂中断，点击“手绘白板”会因动态导入失败而显示 React Router 默认错误页，没有中文提示或重试入口。/draft 与 /admin 已有同类风险，并非本次独有。",
+      "suggestion": "为共享父路由和 /draft 增加 errorElement，提供“页面加载失败，点击刷新”的入口。可作为后续改进，不阻断本次交付。"
+    }
+  ],
+  "unverified_checks": [
+    "未执行任何测试、构建、Lint 或浏览器回归；简报所列 1000/1000 用例、构建产物和 Playwright 结果均为提交方陈述，本审查未独立验证。",
+    "TouchSketch 页面组件（effect 执行器、500ms 复核、storage 事件、pagehide/beforeunload、useBlocker 与横幅 UI）未送审，无法确认 R1、R4、R5 在调用层是否已有防护，也无法确认 remove_storage 的 forceExecuteRemoval 与缺省 expectedSessionId 的实际语义。",
+    "主导航新增的“手绘白板”是同页 SPA 跳转；材料中示例页与使用手册均为新窗口打开，/admin 仅管理员可见，因此它可能是普通编辑者离开流程图页的首个 SPA 出口。BusinessFlowVisualization / useMultiCanvas 未送审，需确认未保存或防抖中的编辑在卸载时会落盘或提示。",
+    "sketchGeometry.ts 未送审，无法确认 computeContentBounds 是否覆盖连线、箭头和描边宽度，以及对非有限坐标的处理；也无法确认 computeEdgeGeometry 的 pathD 是否始终只含安全数值。",
+    "roundCoord 的实现未送审；serializeStroke 只在取整前检查有限性，极端坐标取整后是否可能溢出并导致回读失败，需结合实现确认。",
+    "方案 v0.6 未送审，无法确认 owner 不匹配的旧稿允许其他账号或匿名用户通过 BANNER_RESTORE_REMOTE 接管，是否为既定的共享设备隐私策略。",
+    "AuthContext 与 TouchSketch 样式未送审，未验证 /sketch 在无 flex 父容器下的高度布局、加载占位居中效果，以及登录与退出时的状态切换。",
+    "未验证不同浏览器“复制标签页”时 PerformanceNavigationTiming.type 的实际取值，也未验证真实大屏设备上接近 16M 像素画布的内存与 toBlob 表现。"
+  ]
+}

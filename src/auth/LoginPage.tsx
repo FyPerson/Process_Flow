@@ -121,8 +121,17 @@ export function LoginPage() {
         >
           📝 我来画需求（无需登录）
         </button>
+        <button
+          type="button"
+          onClick={() => navigate('/sketch')}
+          className="login-btn-secondary login-btn-draft"
+          aria-label="会议室手绘白板（无需登录，触控直画）"
+          title="会议室大屏触控手绘草稿，散会可导出 PNG 或登录后转为正式画布"
+        >
+          ✏️ 会议室手绘白板（无需登录）
+        </button>
         <p className="login-draft-hint">
-          无账号也能画流程图，仅本地保存
+          无账号也能画流程图；手绘白板散会可导出 PNG 或登录后转为正式画布
         </p>
       </div>
     </div>
